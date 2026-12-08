@@ -64,11 +64,9 @@ export function createLedger(payload: {
   semester?: string;
   studentCount?: number;
   note?: string;
-  initialQuantity?: number;
-  initialUnitPriceCents?: number;
-  initialBalanceCents?: number;
-  initialTitle?: string;
   carryFromLedgerId?: string;
+  carryTitle?: string;
+  carryBalanceCents?: number;
 }): Promise<Ledger> {
   return apiFetch<Ledger>("/ledgers", {
     method: "POST",
@@ -110,10 +108,10 @@ export function listMembers(ledgerId: string): Promise<{ members: LedgerMember[]
   return apiFetch<{ members: LedgerMember[] }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`);
 }
 
-export function addMember(ledgerId: string, userId: string, displayName: string): Promise<{ ok: boolean }> {
+export function addMembers(ledgerId: string, members: { userId: string; displayName: string }[]): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`, {
     method: "POST",
-    body: JSON.stringify({ userId, displayName }),
+    body: JSON.stringify({ members }),
   });
 }
 

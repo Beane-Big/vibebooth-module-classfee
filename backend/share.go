@@ -87,6 +87,7 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 		out["summary"] = detail.Summary
 		out["entries"] = detail.Entries
 		out["categories"] = detail.Categories
+		out["auditLogs"] = detail.AuditLogs
 		out["updatedAt"] = detail.Ledger.UpdatedAt
 		_ = app.store.IncrementShareView(r.Context(), sh.ID)
 	}

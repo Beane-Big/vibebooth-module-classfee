@@ -131,6 +131,18 @@ type Entry struct {
 	UpdatedAt           string       `json:"updatedAt"`
 }
 
+type AuditLog struct {
+	ID         string `json:"id"`
+	LedgerID   string `json:"ledgerId"`
+	ActorID    string `json:"actorId"`
+	ActorName  string `json:"actorName"`
+	Action     string `json:"action"` // create_entry | update_entry | delete_entry | reimburse
+	EntryID    string `json:"entryId"`
+	EntryTitle string `json:"entryTitle"`
+	Summary    string `json:"summary"`
+	CreatedAt  string `json:"createdAt"`
+}
+
 type ReimburseItem struct {
 	ItemID       string `json:"itemId"`
 	EntryID      string `json:"entryId"`
@@ -165,6 +177,7 @@ type LedgerDetail struct {
 	Entries        []Entry              `json:"entries"`
 	Reimbursements []PayerReimbursement `json:"reimbursements"`
 	Categories     []CategoryStat       `json:"categories"`
+	AuditLogs      []AuditLog           `json:"auditLogs"`
 }
 
 type ShareLink struct {
@@ -308,12 +321,24 @@ CREATE TABLE IF NOT EXISTS shares (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shares_ledger ON shares(ledger_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+	id TEXT PRIMARY KEY,
+	ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+	actor_id TEXT NOT NULL,
+	actor_name TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL,
+	entry_id TEXT NOT NULL DEFAULT '',
+	entry_title TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_ledger ON audit_logs(ledger_id, created_at DESC);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
 
-	// 兼容旧版数据库字段升级
 	alters := []string{
 		`ALTER TABLE ledgers ADD COLUMN grade TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE ledgers ADD COLUMN semester TEXT NOT NULL DEFAULT ''`,
@@ -326,7 +351,6 @@ CREATE INDEX IF NOT EXISTS idx_shares_ledger ON shares(ledger_id, created_at DES
 		_, _ = s.db.Exec(stmt)
 	}
 
-	// 将旧版已有账本的 owner 补齐到 ledger_members 表中
 	_, err := s.db.Exec(`
 		INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
 		SELECT id, owner_id, 'owner', owner_name, created_at FROM ledgers
@@ -392,11 +416,25 @@ func scanLedger(scanner interface{ Scan(dest ...any) error }, l *Ledger) error {
 	return nil
 }
 
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertAuditLog(ctx context.Context, ex sqlExecer, ledgerID, actorID, actorName, action, entryID, entryTitle, summary, createdAt string) error {
+	if strings.TrimSpace(actorName) == "" {
+		actorName = actorID
+	}
+	_, err := ex.ExecContext(ctx, `
+		INSERT INTO audit_logs (id, ledger_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, uuid.NewString(), ledgerID, actorID, actorName, action, entryID, entryTitle, summary, createdAt)
+	return err
+}
+
 func (s *Store) MemberRole(ctx context.Context, ledgerID, userID string) (string, error) {
 	var role string
 	err := s.db.QueryRowContext(ctx, `SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Check whether ledger exists
 		var exists int
 		if e2 := s.db.QueryRowContext(ctx, `SELECT 1 FROM ledgers WHERE id = ?`, ledgerID).Scan(&exists); errors.Is(e2, sql.ErrNoRows) {
 			return "", errNotFound
@@ -486,20 +524,17 @@ func (s *Store) ledgerSummary(ctx context.Context, ledgerID string) (LedgerSumma
 }
 
 type CreateLedgerInput struct {
-	OwnerID               string
-	OwnerName             string
-	Name                  string
-	Grade                 string
-	Semester              string
-	Term                  string
-	StudentCount          int
-	Note                  string
-	InitialQuantity       float64
-	InitialUnitPriceCents int64
-	InitialBalanceCents   int64
-	InitialFormula        string
-	InitialTitle          string
-	CarryFromLedgerID     string
+	OwnerID           string
+	OwnerName         string
+	Name              string
+	Grade             string
+	Semester          string
+	Term              string
+	StudentCount      int
+	Note              string
+	CarryFromLedgerID string
+	CarryTitle        string
+	CarryBalanceCents *int64
 }
 
 func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger, error) {
@@ -516,6 +551,7 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger
 
 	var carryCents int64
 	var carryTitle string
+	var srcMembers []LedgerMember
 	if in.CarryFromLedgerID != "" {
 		role, err := s.MemberRole(ctx, in.CarryFromLedgerID, in.OwnerID)
 		if err != nil {
@@ -530,13 +566,27 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger
 		}
 		expCats = src.ExpenseCategories
 		incCats = src.IncomeCategories
-		sum, err := s.ledgerSummary(ctx, src.ID)
-		if err != nil {
-			return nil, err
+		srcMembers, _ = s.ListMembers(ctx, src.ID)
+
+		if in.CarryBalanceCents != nil {
+			carryCents = *in.CarryBalanceCents
+		} else {
+			sum, err := s.ledgerSummary(ctx, src.ID)
+			if err != nil {
+				return nil, err
+			}
+			if sum.BalanceCents > 0 {
+				carryCents = sum.BalanceCents
+			}
 		}
-		if sum.BalanceCents > 0 {
-			carryCents = sum.BalanceCents
-			carryTitle = "结转自 " + src.FullName()
+
+		carryTitle = strings.TrimSpace(in.CarryTitle)
+		if carryTitle == "" {
+			if grade != "" && src.Grade != "" && grade != src.Grade {
+				carryTitle = "上学年结余"
+			} else {
+				carryTitle = "上学期结余"
+			}
 		}
 	}
 
@@ -582,8 +632,23 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger
 		return nil, err
 	}
 
-	today := time.Now().Format("2006-01-02")
+	// 结转新学期时自动沿用原班级成员与管理员
+	for _, m := range srcMembers {
+		if m.UserID == l.OwnerID {
+			continue
+		}
+		mRole := m.Role
+		if mRole == RoleOwner {
+			mRole = RoleAdmin
+		}
+		_, _ = tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, l.ID, m.UserID, mRole, m.DisplayName, now)
+	}
+
 	if carryCents > 0 {
+		today := time.Now().Format("2006-01-02")
 		eid := uuid.NewString()
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO entries (id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
@@ -599,40 +664,8 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		initCents := in.InitialBalanceCents
-		qty := in.InitialQuantity
-		unitCents := in.InitialUnitPriceCents
-		if initCents == 0 && qty > 0 && unitCents > 0 {
-			initCents = int64(math.Round(qty * float64(unitCents)))
-		}
-		if initCents > 0 {
-			if qty <= 0 {
-				qty = 1
-			}
-			if unitCents <= 0 {
-				unitCents = initCents
-			}
-			title := strings.TrimSpace(in.InitialTitle)
-			if title == "" {
-				title = "期初班费"
-			}
-			eid := uuid.NewString()
-			_, err = tx.ExecContext(ctx, `
-				INSERT INTO entries (id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
-				VALUES (?, ?, 'income', ?, '班费收取', ?, 0, '', ?, ?)
-			`, eid, l.ID, title, today, now, now)
-			if err != nil {
-				return nil, err
-			}
-			_, err = tx.ExecContext(ctx, `
-				INSERT INTO entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
-				VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', 0)
-			`, uuid.NewString(), eid, title, qty, unitCents, strings.TrimSpace(in.InitialFormula), initCents)
-			if err != nil {
-				return nil, err
-			}
-		}
+		_ = insertAuditLog(ctx, tx, l.ID, in.OwnerID, in.OwnerName, "create_entry", eid, carryTitle,
+			fmt.Sprintf("结转收入「%s」+¥%s", carryTitle, formatYuan(carryCents)), now)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -759,7 +792,12 @@ func (s *Store) ListMembers(ctx context.Context, ledgerID string) ([]LedgerMembe
 	return out, rows.Err()
 }
 
-func (s *Store) AddMember(ctx context.Context, ledgerID, actorID, targetUserID, displayName string) error {
+type AddMemberInput struct {
+	UserID      string `json:"userId"`
+	DisplayName string `json:"displayName"`
+}
+
+func (s *Store) AddMembers(ctx context.Context, ledgerID, actorID string, list []AddMemberInput) error {
 	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return err
@@ -767,15 +805,29 @@ func (s *Store) AddMember(ctx context.Context, ledgerID, actorID, targetUserID, 
 	if role != RoleOwner {
 		return errForbidden
 	}
-	targetUserID = strings.TrimSpace(targetUserID)
-	if targetUserID == "" {
+	if len(list) == 0 {
 		return errors.New("请选择成员")
 	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
-		VALUES (?, ?, 'member', ?, ?)
-	`, ledgerID, targetUserID, strings.TrimSpace(displayName), nowISO())
-	return err
+	now := nowISO()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range list {
+		uid := strings.TrimSpace(m.UserID)
+		if uid == "" {
+			continue
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
+			VALUES (?, ?, 'member', ?, ?)
+		`, ledgerID, uid, strings.TrimSpace(m.DisplayName), now)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetMemberRole(ctx context.Context, ledgerID, actorID, targetUserID, newRole string) error {
@@ -831,6 +883,30 @@ func (s *Store) LeaveLedger(ctx context.Context, ledgerID, userID string) error 
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID)
 	return err
+}
+
+// --- Audit Logs (Append-only, immutable) ---
+
+func (s *Store) ListAuditLogs(ctx context.Context, ledgerID string) ([]AuditLog, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, ledger_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at
+		FROM audit_logs WHERE ledger_id = ?
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 500
+	`, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditLog{}
+	for rows.Next() {
+		var a AuditLog
+		if err := rows.Scan(&a.ID, &a.LedgerID, &a.ActorID, &a.ActorName, &a.Action, &a.EntryID, &a.EntryTitle, &a.Summary, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // --- Ledger Detail ---
@@ -1008,12 +1084,18 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 		return categories[i].AmountCents > categories[j].AmountCents
 	})
 
+	auditLogs, err := s.ListAuditLogs(ctx, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &LedgerDetail{
 		Ledger:         *l,
 		Summary:        sum,
 		Entries:        entries,
 		Reimbursements: reimbursements,
 		Categories:     categories,
+		AuditLogs:      auditLogs,
 	}, nil
 }
 
@@ -1049,6 +1131,11 @@ func validateEntryInput(in *UpsertEntryInput) error {
 	if _, err := time.Parse("2006-01-02", in.OccurredOn); err != nil {
 		return errors.New("日期格式需为 YYYY-MM-DD")
 	}
+	// 不能选择未来日期（允许 UTC+14 以兼容全球各时区的「今天」）
+	maxDate := time.Now().UTC().Add(14 * time.Hour).Format("2006-01-02")
+	if in.OccurredOn > maxDate {
+		return errors.New("日期不能晚于今天")
+	}
 	if len(in.Items) == 0 {
 		return errors.New("请至少填写一条明细")
 	}
@@ -1056,11 +1143,7 @@ func validateEntryInput(in *UpsertEntryInput) error {
 		it := &in.Items[i]
 		it.Title = strings.TrimSpace(it.Title)
 		if it.Title == "" {
-			if len(in.Items) == 1 {
-				it.Title = in.Title
-			} else {
-				return fmt.Errorf("第 %d 条明细缺少名称", i+1)
-			}
+			return fmt.Errorf("请填写第 %d 条明细名称", i+1)
 		}
 		it.Formula = strings.TrimSpace(it.Formula)
 		if it.Formula != "" {
@@ -1100,8 +1183,22 @@ func validateEntryInput(in *UpsertEntryInput) error {
 	return nil
 }
 
-func (s *Store) CreateEntry(ctx context.Context, ledgerID, userID string, in UpsertEntryInput) (*Entry, error) {
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+func kindCN(kind string) string {
+	if kind == "income" {
+		return "收入"
+	}
+	return "支出"
+}
+
+func kindSign(kind string) string {
+	if kind == "income" {
+		return "+"
+	}
+	return "-"
+}
+
+func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName string, in UpsertEntryInput) (*Entry, error) {
+	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -1165,6 +1262,11 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, userID string, in Ups
 		})
 	}
 
+	summary := fmt.Sprintf("新增%s「%s」（%s）%s¥%s，共 %d 项明细", kindCN(in.Kind), in.Title, in.OccurredOn, kindSign(in.Kind), formatYuan(total), len(items))
+	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "create_entry", eid, in.Title, summary, now); err != nil {
+		return nil, err
+	}
+
 	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -1187,6 +1289,19 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, userID string, in Ups
 	}, nil
 }
 
+func (s *Store) entrySnapshot(ctx context.Context, entryID string) (ledgerID, kind, title, occurredOn string, totalCents int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT ledger_id, kind, title, occurred_on FROM entries WHERE id = ?`, entryID).
+		Scan(&ledgerID, &kind, &title, &occurredOn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", "", 0, errNotFound
+	}
+	if err != nil {
+		return "", "", "", "", 0, err
+	}
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount_cents), 0) FROM entry_items WHERE entry_id = ?`, entryID).Scan(&totalCents)
+	return ledgerID, kind, title, occurredOn, totalCents, nil
+}
+
 func (s *Store) entryLedgerID(ctx context.Context, entryID string) (string, error) {
 	var ledgerID string
 	err := s.db.QueryRowContext(ctx, `SELECT ledger_id FROM entries WHERE id = ?`, entryID).Scan(&ledgerID)
@@ -1196,12 +1311,12 @@ func (s *Store) entryLedgerID(ctx context.Context, entryID string) (string, erro
 	return ledgerID, err
 }
 
-func (s *Store) UpdateEntry(ctx context.Context, entryID, userID string, in UpsertEntryInput) (*Entry, error) {
-	ledgerID, err := s.entryLedgerID(ctx, entryID)
+func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName string, in UpsertEntryInput) (*Entry, error) {
+	ledgerID, oldKind, oldTitle, _, oldTotal, err := s.entrySnapshot(ctx, entryID)
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -1263,6 +1378,18 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, userID string, in Upse
 			SortOrder:      i,
 		})
 	}
+
+	var summary string
+	if oldTitle == in.Title && oldKind == in.Kind && oldTotal == total {
+		summary = fmt.Sprintf("修改%s「%s」（%s）明细，金额仍为 %s¥%s", kindCN(in.Kind), in.Title, in.OccurredOn, kindSign(in.Kind), formatYuan(total))
+	} else {
+		summary = fmt.Sprintf("修改%s「%s」→「%s」：%s¥%s → %s¥%s",
+			kindCN(oldKind), oldTitle, in.Title, kindSign(oldKind), formatYuan(oldTotal), kindSign(in.Kind), formatYuan(total))
+	}
+	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "update_entry", entryID, in.Title, summary, now); err != nil {
+		return nil, err
+	}
+
 	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -1281,12 +1408,12 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, userID string, in Upse
 	}, nil
 }
 
-func (s *Store) DeleteEntry(ctx context.Context, entryID, userID string) error {
-	ledgerID, err := s.entryLedgerID(ctx, entryID)
+func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName string) error {
+	ledgerID, oldKind, oldTitle, oldDate, oldTotal, err := s.entrySnapshot(ctx, entryID)
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return err
 	}
@@ -1297,31 +1424,46 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, userID string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, entryID); err != nil {
+	now := nowISO()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, nowISO(), ledgerID)
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, entryID); err != nil {
+		return err
+	}
+	summary := fmt.Sprintf("删除%s「%s」（%s）%s¥%s", kindCN(oldKind), oldTitle, oldDate, kindSign(oldKind), formatYuan(oldTotal))
+	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "delete_entry", entryID, oldTitle, summary, now); err != nil {
+		return err
+	}
+	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
+	if err := tx.Commit(); err != nil {
+		return err
+	}
 	for _, f := range files {
 		_ = os.Remove(filepath.Join(s.receiptDir, f))
 	}
 	return nil
 }
 
-func (s *Store) SetItemReimbursed(ctx context.Context, itemID, userID string, reimbursed bool) error {
-	var ledgerID string
+func (s *Store) SetItemReimbursed(ctx context.Context, itemID, actorID, actorName string, reimbursed bool) error {
+	var ledgerID, entryID, entryTitle, itemTitle, payer string
+	var amountCents int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT e.ledger_id
+		SELECT e.ledger_id, e.id, e.title, i.title, i.payer, i.amount_cents
 		FROM entry_items i
 		JOIN entries e ON e.id = i.entry_id
 		WHERE i.id = ?
-	`, itemID).Scan(&ledgerID)
+	`, itemID).Scan(&ledgerID, &entryID, &entryTitle, &itemTitle, &payer, &amountCents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return err
 	}
@@ -1331,19 +1473,23 @@ func (s *Store) SetItemReimbursed(ctx context.Context, itemID, userID string, re
 	now := nowISO()
 	reim := 0
 	reimAt := ""
+	actionText := "撤销报销"
 	if reimbursed {
 		reim = 1
 		reimAt = now
+		actionText = "标记已报销"
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE entry_items SET reimbursed = ?, reimbursed_at = ? WHERE id = ?`, reim, reimAt, itemID); err != nil {
 		return err
 	}
+	summary := fmt.Sprintf("%s：%s 垫付「%s · %s」¥%s", actionText, payer, entryTitle, itemTitle, formatYuan(amountCents))
+	_ = insertAuditLog(ctx, s.db, ledgerID, actorID, actorName, "reimburse", entryID, entryTitle, summary, now)
 	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	return nil
 }
 
-func (s *Store) ReimbursePayer(ctx context.Context, ledgerID, userID, payer string, reimbursed bool) (int64, error) {
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+func (s *Store) ReimbursePayer(ctx context.Context, ledgerID, actorID, actorName, payer string, reimbursed bool) (int64, error) {
+	role, err := s.MemberRole(ctx, ledgerID, actorID)
 	if err != nil {
 		return 0, err
 	}
@@ -1353,20 +1499,27 @@ func (s *Store) ReimbursePayer(ctx context.Context, ledgerID, userID, payer stri
 	now := nowISO()
 	reim := 0
 	reimAt := ""
+	actionText := "批量撤销报销"
 	if reimbursed {
 		reim = 1
 		reimAt = now
+		actionText = "批量标记已报销"
 	}
+	payer = strings.TrimSpace(payer)
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE entry_items
 		SET reimbursed = ?, reimbursed_at = ?
 		WHERE payer = ? AND entry_id IN (SELECT id FROM entries WHERE ledger_id = ? AND kind = 'expense')
-	`, reim, reimAt, strings.TrimSpace(payer), ledgerID)
+	`, reim, reimAt, payer, ledgerID)
 	if err != nil {
 		return 0, err
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		summary := fmt.Sprintf("%s：%s（%d 项明细）", actionText, payer, n)
+		_ = insertAuditLog(ctx, s.db, ledgerID, actorID, actorName, "reimburse", "", payer, summary, now)
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	return n, nil
 }
 

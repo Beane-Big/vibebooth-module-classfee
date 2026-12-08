@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { AuditLogList } from "../components/AuditLogList";
 import { Lightbox } from "../components/Lightbox";
 import { formatClassFullName, formatItemCalc, formatYuan } from "../format";
 import type { PublicShareData } from "../types";
@@ -12,8 +13,9 @@ export function ShareApp() {
   const [code, setCode] = useState("");
   const [unlockErr, setUnlockErr] = useState("");
   const [unlocking, setUnlocking] = useState(false);
+  const [viewTab, setViewTab] = useState<"entries" | "logs">("entries");
   const [kindFilter, setKindFilter] = useState<"all" | "expense" | "income">("all");
-  const [descOrder, setDescOrder] = useState(false);
+  const [descOrder, setDescOrder] = useState(true);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -57,6 +59,7 @@ export function ShareApp() {
     return descOrder ? [...list].reverse() : list;
   }, [data, kindFilter, descOrder]);
 
+  const auditLogs = data?.auditLogs ?? [];
   const displayTitle = data ? (data.fullName || formatClassFullName(data)) : "";
 
   return (
@@ -126,111 +129,156 @@ export function ShareApp() {
               )}
             </section>
 
-            {/* Filter */}
+            {/* Primary view tab: 账单明细 | 操作记录 */}
             <div className="row-between wrap">
               <div className="seg">
-                <button type="button" className={kindFilter === "all" ? "active" : ""} onClick={() => setKindFilter("all")}>
-                  全部
+                <button type="button" className={viewTab === "entries" ? "active" : ""} onClick={() => setViewTab("entries")}>
+                  账单明细
                 </button>
-                <button type="button" className={kindFilter === "expense" ? "active" : ""} onClick={() => setKindFilter("expense")}>
-                  支出
-                </button>
-                <button type="button" className={kindFilter === "income" ? "active" : ""} onClick={() => setKindFilter("income")}>
-                  收入
+                <button type="button" className={viewTab === "logs" ? "active" : ""} onClick={() => setViewTab("logs")}>
+                  操作记录 ({auditLogs.length})
                 </button>
               </div>
-              <button type="button" className="btn btn-sm" onClick={() => setDescOrder((v) => !v)}>
-                {descOrder ? "最新在前" : "按时间正序"}
-              </button>
+
+              {viewTab === "entries" && (
+                <button type="button" className="btn btn-sm" onClick={() => setDescOrder((v) => !v)}>
+                  {descOrder ? "最新在前" : "按时间正序"}
+                </button>
+              )}
             </div>
 
-            {/* Timeline */}
-            {entries.length === 0 ? (
-              <div className="card empty-state">暂无记录</div>
-            ) : (
-              entries.map((entry) => (
-                <article key={entry.id} className="card entry-card">
-                  <div className="entry-head">
-                    <div>
-                      <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
-                        <h3 className="entry-title">{entry.title}</h3>
-                        {entry.category && <span className="chip">{entry.category}</span>}
-                      </div>
-                      <div className="muted">{entry.occurredOn}</div>
-                    </div>
-                    <div className={`entry-amount ${entry.kind === "income" ? "num-income" : ""}`}>
-                      {entry.kind === "income" ? "+" : "-"}¥{formatYuan(entry.totalCents)}
-                    </div>
+            {viewTab === "entries" ? (
+              <>
+                <div className="row">
+                  <div className="seg">
+                    <button type="button" className={kindFilter === "all" ? "active" : ""} onClick={() => setKindFilter("all")}>
+                      全部
+                    </button>
+                    <button type="button" className={kindFilter === "expense" ? "active" : ""} onClick={() => setKindFilter("expense")}>
+                      支出
+                    </button>
+                    <button type="button" className={kindFilter === "income" ? "active" : ""} onClick={() => setKindFilter("income")}>
+                      收入
+                    </button>
                   </div>
+                </div>
 
-                  {(entry.items.length > 1 || entry.items.some((it) => formatItemCalc(it) || it.payer)) && (
-                    <div className="entry-items">
-                      {entry.items.map((it) => {
-                        const calc = formatItemCalc(it);
-                        return (
-                          <div key={it.id} className="entry-item-row">
-                            <div className="row wrap" style={{ gap: 6 }}>
-                              <span>{it.title}</span>
-                              {calc && <span className="formula-tag">{calc}</span>}
-                              {it.payer && <span className="chip">{it.payer}垫付</span>}
-                            </div>
-                            <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                              ¥{formatYuan(it.amountCents)}
+                {/* Timeline */}
+                {entries.length === 0 ? (
+                  <div className="card empty-state">暂无记录</div>
+                ) : (
+                  entries.map((entry) => (
+                    <article key={entry.id} className="card entry-card">
+                      <div className="entry-head">
+                        <div>
+                          <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
+                            <h3 className="entry-title">{entry.title}</h3>
+                            {entry.category && <span className="chip">{entry.category}</span>}
+                          </div>
+                          <div className="muted">{entry.occurredOn}</div>
+                        </div>
+                        <div className={`entry-amount ${entry.kind === "income" ? "num-income" : ""}`}>
+                          {entry.kind === "income" ? "+" : "-"}¥{formatYuan(entry.totalCents)}
+                        </div>
+                      </div>
+
+                      {(entry.items.length > 1 || entry.items.some((it) => formatItemCalc(it) || it.payer)) && (
+                        <div className="entry-items">
+                          {entry.items.map((it) => {
+                            const calc = formatItemCalc(it);
+                            return (
+                              <div key={it.id} className="entry-item-row">
+                                <div className="row wrap" style={{ gap: 6 }}>
+                                  <span>{it.title}</span>
+                                  {calc && <span className="formula-tag">{calc}</span>}
+                                  {it.payer && <span className="chip">{it.payer}垫付</span>}
+                                </div>
+                                <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                                  ¥{formatYuan(it.amountCents)}
+                                </strong>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
+
+                      {data.showAttachments && entry.attachments.length > 0 && (
+                        <div className="thumbs">
+                          {entry.attachments.map((att) => (
+                            <img
+                              key={att.id}
+                              className="thumb"
+                              src={publicAttachmentUrl(token, att.id)}
+                              alt={att.filename}
+                              loading="lazy"
+                              onClick={() => setLightboxSrc(publicAttachmentUrl(token, att.id))}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="entry-footer">
+                        <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
+                      </div>
+                    </article>
+                  ))
+                )}
+
+                {/* Category Breakdown */}
+                {data.categories && data.categories.length > 0 && data.summary && (
+                  <section className="card stack">
+                    <h2 className="card-title" style={{ margin: 0 }}>支出分类汇总</h2>
+                    {data.categories.map((cat) => {
+                      const pct = data.summary!.totalExpenseCents > 0
+                        ? Math.round((cat.amountCents / data.summary!.totalExpenseCents) * 100)
+                        : 0;
+                      return (
+                        <div key={cat.category}>
+                          <div className="row-between" style={{ fontSize: 14 }}>
+                            <span>{cat.category} <span className="muted">({cat.count} 笔)</span></span>
+                            <strong style={{ fontVariantNumeric: "tabular-nums" }}>
+                              ¥{formatYuan(cat.amountCents)} <span className="muted">{pct}%</span>
                             </strong>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
-
-                  {data.showAttachments && entry.attachments.length > 0 && (
-                    <div className="thumbs">
-                      {entry.attachments.map((att) => (
-                        <img
-                          key={att.id}
-                          className="thumb"
-                          src={publicAttachmentUrl(token, att.id)}
-                          alt={att.filename}
-                          loading="lazy"
-                          onClick={() => setLightboxSrc(publicAttachmentUrl(token, att.id))}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="entry-footer">
-                    <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
-                  </div>
-                </article>
-              ))
-            )}
-
-            {/* Category Breakdown */}
-            {data.categories && data.categories.length > 0 && data.summary && (
+                          <div className="bar-track">
+                            <div className="bar-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+              </>
+            ) : (
               <section className="card stack">
-                <h2 className="card-title" style={{ margin: 0 }}>支出分类汇总</h2>
-                {data.categories.map((cat) => {
-                  const pct = data.summary!.totalExpenseCents > 0
-                    ? Math.round((cat.amountCents / data.summary!.totalExpenseCents) * 100)
-                    : 0;
-                  return (
-                    <div key={cat.category}>
-                      <div className="row-between" style={{ fontSize: 14 }}>
-                        <span>{cat.category} <span className="muted">({cat.count} 笔)</span></span>
-                        <strong style={{ fontVariantNumeric: "tabular-nums" }}>
-                          ¥{formatYuan(cat.amountCents)} <span className="muted">{pct}%</span>
-                        </strong>
-                      </div>
-                      <div className="bar-track">
-                        <div className="bar-fill" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
+                <h2 className="card-title" style={{ margin: 0 }}>账单操作记录（不可删除）</h2>
+                <AuditLogList logs={auditLogs} />
               </section>
             )}
+
+            {/* Subtle footer guide */}
+            <footer
+              style={{
+                textAlign: "center",
+                fontSize: 12,
+                color: "var(--muted)",
+                opacity: 0.72,
+                padding: "14px 8px 6px",
+              }}
+            >
+              前往{" "}
+              <a
+                href="https://myapps.vibebooth.cn"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "inherit", textDecoration: "underline" }}
+              >
+                myapps.vibebooth.cn
+              </a>{" "}
+              注册后可加入班级同步查看
+            </footer>
           </div>
         )}
       </main>

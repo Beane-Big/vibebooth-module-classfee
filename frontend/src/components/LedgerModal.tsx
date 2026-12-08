@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { GRADE_OPTIONS, SEMESTER_OPTIONS, formatYuan, parseQuantity, parseYuanToCents } from "../format";
+import { GRADE_OPTIONS, SEMESTER_OPTIONS, formatYuan, parseYuanToCents } from "../format";
 import { createLedger, updateLedger } from "../platform";
 import type { Ledger, LedgerWithSummary } from "../types";
 
@@ -17,13 +17,29 @@ function initSelect(val: string | undefined, options: string[], fallback: string
   return { select: "__custom__", custom: v };
 }
 
+function nextGradeOf(grade: string): string {
+  const idx = GRADE_OPTIONS.indexOf(grade);
+  if (idx >= 0 && idx + 1 < GRADE_OPTIONS.length) return GRADE_OPTIONS[idx + 1];
+  return grade || "一年级";
+}
+
 export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
-  const initGrade = initSelect(editing?.grade ?? carryFrom?.grade, GRADE_OPTIONS, "一年级");
-  const initSemester = initSelect(
-    editing?.semester ?? (carryFrom?.semester === "上学期" ? "下学期" : ""),
-    SEMESTER_OPTIONS,
-    "上学期",
-  );
+  const isCreateClass = !editing && !carryFrom;
+  const isCarry = !!carryFrom;
+
+  const defaultCarryGrade = carryFrom
+    ? carryFrom.semester === "下学期"
+      ? nextGradeOf(carryFrom.grade)
+      : carryFrom.grade || "一年级"
+    : "一年级";
+  const defaultCarrySemester = carryFrom
+    ? carryFrom.semester === "上学期"
+      ? "下学期"
+      : "上学期"
+    : "上学期";
+
+  const initGrade = initSelect(editing ? editing.grade : defaultCarryGrade, GRADE_OPTIONS, "一年级");
+  const initSemester = initSelect(editing ? editing.semester : defaultCarrySemester, SEMESTER_OPTIONS, "上学期");
 
   const [gradeSelect, setGradeSelect] = useState(initGrade.select);
   const [gradeCustom, setGradeCustom] = useState(initGrade.custom);
@@ -34,20 +50,31 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
     editing?.studentCount ? String(editing.studentCount) : carryFrom?.studentCount ? String(carryFrom.studentCount) : "",
   );
   const [note, setNote] = useState(editing?.note ?? "");
-  const [initTitle, setInitTitle] = useState("期初班费");
-  const [initQty, setInitQty] = useState("");
-  const [initUnitPrice, setInitUnitPrice] = useState("");
+
+  const defaultCarryCents = carryFrom ? Math.max(0, carryFrom.summary.balanceCents) : 0;
+  const [carryBalanceInput, setCarryBalanceInput] = useState(
+    carryFrom ? String(defaultCarryCents / 100) : "",
+  );
+  const [carryTitleManual, setCarryTitleManual] = useState(false);
+  const [carryTitle, setCarryTitle] = useState(() => {
+    if (!carryFrom) return "";
+    return defaultCarryGrade !== carryFrom.grade && carryFrom.grade ? "上学年结余" : "上学期结余";
+  });
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const grade = gradeSelect === "__custom__" ? gradeCustom.trim() : gradeSelect;
   const semester = semesterSelect === "__custom__" ? semesterCustom.trim() : semesterSelect;
-  const previewFullName = `${grade}${semester}${name.trim()}`;
+  const previewFullName = isCreateClass ? name.trim() : `${grade}${semester}${name.trim()}`;
 
-  const effectiveQty = parseQuantity(initQty || studentCount || "1");
-  const parsedUnit = parseYuanToCents(initUnitPrice);
-  const initTotalCents =
-    effectiveQty !== null && parsedUnit !== null ? Math.round(effectiveQty * parsedUnit) : null;
+  function handleGradeChange(nextVal: string) {
+    setGradeSelect(nextVal);
+    if (isCarry && carryFrom && !carryTitleManual) {
+      const nextG = nextVal === "__custom__" ? gradeCustom.trim() : nextVal;
+      setCarryTitle(nextG && carryFrom.grade && nextG !== carryFrom.grade ? "上学年结余" : "上学期结余");
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -68,19 +95,19 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
           note: note.trim(),
         });
         onSaved(res);
+      } else if (isCreateClass) {
+        const res = await createLedger({
+          name: name.trim(),
+          studentCount: count,
+          note: note.trim(),
+        });
+        onSaved(res);
       } else {
-        let initialQuantity = 0;
-        let initialUnitPriceCents = 0;
-        let initialBalanceCents = 0;
-        if (!carryFrom && initUnitPrice.trim()) {
-          if (effectiveQty === null || parsedUnit === null) {
-            setError("期初数量或单价不正确");
-            setSaving(false);
-            return;
-          }
-          initialQuantity = effectiveQty;
-          initialUnitPriceCents = parsedUnit;
-          initialBalanceCents = Math.round(effectiveQty * parsedUnit);
+        const parsedCarry = carryBalanceInput.trim() ? parseYuanToCents(carryBalanceInput) : 0;
+        if (parsedCarry === null) {
+          setError("结转余额格式不正确");
+          setSaving(false);
+          return;
         }
         const res = await createLedger({
           name: name.trim(),
@@ -88,11 +115,9 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
           semester,
           studentCount: count,
           note: note.trim(),
-          initialQuantity,
-          initialUnitPriceCents,
-          initialBalanceCents,
-          initialTitle: !carryFrom ? initTitle.trim() : "",
           carryFromLedgerId: carryFrom?.id,
+          carryTitle: carryTitle.trim() || "上学期结余",
+          carryBalanceCents: parsedCarry,
         });
         onSaved(res);
       }
@@ -108,7 +133,7 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="row-between" style={{ marginBottom: 14 }}>
           <h3 style={{ margin: 0, fontSize: 18 }}>
-            {editing ? "编辑班级信息" : carryFrom ? "结转新建学期" : "创建班级"}
+            {editing ? "编辑班级信息" : isCarry ? "新增年级 / 学期" : "创建班级"}
           </h3>
           <button type="button" className="btn btn-sm" onClick={onClose}>关闭</button>
         </div>
@@ -116,43 +141,50 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
         <form className="stack" onSubmit={handleSubmit}>
           {error && <div className="error-box">{error}</div>}
 
-          <div className="grid-2">
-            <div className="field">
-              <label>年级</label>
-              <select className="select" value={gradeSelect} onChange={(e) => setGradeSelect(e.target.value)}>
-                {GRADE_OPTIONS.map((g) => (
-                  <option key={g} value={g}>{g}</option>
-                ))}
-                <option value="__custom__">自定义</option>
-              </select>
-              {gradeSelect === "__custom__" && (
-                <input
-                  className="input"
-                  value={gradeCustom}
-                  onChange={(e) => setGradeCustom(e.target.value)}
-                  placeholder="输入年级"
-                />
-              )}
-            </div>
+          {!isCreateClass && (
+            <div className="grid-2">
+              <div className="field">
+                <label>年级</label>
+                <select className="select" value={gradeSelect} onChange={(e) => handleGradeChange(e.target.value)}>
+                  {GRADE_OPTIONS.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                  <option value="__custom__">自定义</option>
+                </select>
+                {gradeSelect === "__custom__" && (
+                  <input
+                    className="input"
+                    value={gradeCustom}
+                    onChange={(e) => {
+                      setGradeCustom(e.target.value);
+                      if (isCarry && carryFrom && !carryTitleManual) {
+                        setCarryTitle(e.target.value.trim() !== carryFrom.grade ? "上学年结余" : "上学期结余");
+                      }
+                    }}
+                    placeholder="输入年级"
+                  />
+                )}
+              </div>
 
-            <div className="field">
-              <label>学期</label>
-              <select className="select" value={semesterSelect} onChange={(e) => setSemesterSelect(e.target.value)}>
-                {SEMESTER_OPTIONS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-                <option value="__custom__">自定义</option>
-              </select>
-              {semesterSelect === "__custom__" && (
-                <input
-                  className="input"
-                  value={semesterCustom}
-                  onChange={(e) => setSemesterCustom(e.target.value)}
-                  placeholder="输入学期"
-                />
-              )}
+              <div className="field">
+                <label>学期</label>
+                <select className="select" value={semesterSelect} onChange={(e) => setSemesterSelect(e.target.value)}>
+                  {SEMESTER_OPTIONS.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                  <option value="__custom__">自定义</option>
+                </select>
+                {semesterSelect === "__custom__" && (
+                  <input
+                    className="input"
+                    value={semesterCustom}
+                    onChange={(e) => setSemesterCustom(e.target.value)}
+                    placeholder="输入学期"
+                  />
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="grid-2">
             <div className="field">
@@ -165,59 +197,43 @@ export function LedgerModal({ editing, carryFrom, onClose, onSaved }: Props) {
             </div>
           </div>
 
-          {previewFullName && (
+          {!isCreateClass && previewFullName && (
             <div className="row-between" style={{ fontSize: 13 }}>
               <span className="muted">展示名称</span>
               <strong>{previewFullName}</strong>
             </div>
           )}
 
-          {carryFrom && (
+          {isCarry && carryFrom && (
             <div className="item-box">
-              <div className="row-between">
-                <span className="muted">结转余额</span>
-                <strong className="num-income">¥{formatYuan(Math.max(0, carryFrom.summary.balanceCents))}</strong>
-              </div>
-            </div>
-          )}
-
-          {!editing && !carryFrom && (
-            <div className="item-box">
-              <div className="field">
-                <label>期初班费名目</label>
-                <input className="input" value={initTitle} onChange={(e) => setInitTitle(e.target.value)} />
-              </div>
               <div className="grid-2">
                 <div className="field">
-                  <label>数量</label>
+                  <label>结转收入名称</label>
                   <input
                     className="input"
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={initQty}
-                    onChange={(e) => setInitQty(e.target.value)}
-                    placeholder={studentCount || "1"}
+                    value={carryTitle}
+                    onChange={(e) => {
+                      setCarryTitleManual(true);
+                      setCarryTitle(e.target.value);
+                    }}
                   />
                 </div>
                 <div className="field">
-                  <label>单价（元）</label>
+                  <label>带入余额（元）</label>
                   <input
                     className="input"
                     type="number"
                     min="0"
                     step="0.01"
-                    value={initUnitPrice}
-                    onChange={(e) => setInitUnitPrice(e.target.value)}
+                    value={carryBalanceInput}
+                    onChange={(e) => setCarryBalanceInput(e.target.value)}
                   />
                 </div>
               </div>
-              {initTotalCents !== null && (
-                <div className="row-between">
-                  <span className="muted">期初合计</span>
-                  <strong className="num-income">¥{formatYuan(initTotalCents)}</strong>
-                </div>
-              )}
+              <div className="row-between" style={{ fontSize: 12 }}>
+                <span className="muted">原账本余额</span>
+                <strong className="num-income">¥{formatYuan(defaultCarryCents)}</strong>
+              </div>
             </div>
           )}
 

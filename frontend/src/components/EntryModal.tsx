@@ -135,19 +135,23 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
       setError("请填写标题");
       return;
     }
+    if (occurredOn > todayISO()) {
+      setError("日期不能晚于今天");
+      return;
+    }
 
     const builtItems = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
+      const itemTitle = it.title.trim();
+      if (!itemTitle) {
+        setError(`请填写第 ${i + 1} 条明细名称`);
+        return;
+      }
       const qty = parseQuantity(it.quantity);
       const unitCents = parseYuanToCents(it.unitPrice);
       if (qty === null || unitCents === null) {
         setError(`第 ${i + 1} 条明细的数量或单价不正确`);
-        return;
-      }
-      const itemTitle = it.title.trim() || (items.length === 1 ? title.trim() : "");
-      if (!itemTitle) {
-        setError(`请填写第 ${i + 1} 条明细名称`);
         return;
       }
       builtItems.push({
@@ -215,7 +219,7 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
             </div>
             <div className="field">
               <label>日期</label>
-              <input className="input" type="date" value={occurredOn} onChange={(e) => setOccurredOn(e.target.value)} required />
+              <input className="input" type="date" max={todayISO()} value={occurredOn} onChange={(e) => setOccurredOn(e.target.value)} required />
             </div>
           </div>
 
@@ -278,11 +282,12 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
               return (
                 <div key={it.key} className="item-box">
                   <div className="field">
-                    <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称（可留空同上）"}</label>
+                    <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称"}</label>
                     <input
                       className="input"
                       value={it.title}
                       onChange={(e) => updateItem(it.key, { title: e.target.value })}
+                      required
                     />
                   </div>
 

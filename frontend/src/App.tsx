@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AddMembersModal } from "./components/AddMembersModal";
+import { AuditLogList } from "./components/AuditLogList";
 import { EntryModal } from "./components/EntryModal";
 import { LedgerModal } from "./components/LedgerModal";
 import { Lightbox } from "./components/Lightbox";
 import { Nav, type TabId } from "./components/Nav";
 import { formatClassFullName, formatItemCalc, formatWechatReport, formatYuan } from "./format";
 import {
-  addMember,
+  addMembers,
   attachmentUrl,
   createShare,
   deleteEntry,
@@ -54,6 +56,8 @@ export function App() {
   // Modals
   const [ledgerModal, setLedgerModal] = useState<{ mode: "create" | "edit" | "carry"; ledger?: Ledger | null; carryFrom?: LedgerWithSummary | null } | null>(null);
   const [entryModal, setEntryModal] = useState<{ kind: "income" | "expense"; editing?: Entry | null } | null>(null);
+  const [showAddMembers, setShowAddMembers] = useState(false);
+  const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   // Share form
@@ -65,9 +69,6 @@ export function App() {
   // Category tag form
   const [newExpCat, setNewExpCat] = useState("");
   const [newIncCat, setNewIncCat] = useState("");
-
-  // Invite contact
-  const [selectedContactId, setSelectedContactId] = useState("");
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -189,9 +190,9 @@ export function App() {
     const text = formatWechatReport(detail);
     try {
       await navigator.clipboard.writeText(text);
-      showToast("已复制微信群账单");
+      showToast("已复制");
     } catch {
-      window.prompt("复制以下内容到微信群：", text);
+      window.prompt("复制以下内容：", text);
     }
   }
 
@@ -235,7 +236,7 @@ export function App() {
     const text = sh.code ? `${title}班费公示：${url}\n提取码：${sh.code}` : `${title}班费公示：${url}`;
     try {
       await navigator.clipboard.writeText(text);
-      showToast("已复制公示链接");
+      showToast("已复制");
     } catch {
       window.prompt("复制公示链接：", text);
     }
@@ -272,15 +273,16 @@ export function App() {
     }
   }
 
-  async function handleAddMember() {
-    if (!detail || !selectedContactId) return;
-    const contact = availableContacts.find((c) => c.userId === selectedContactId);
-    if (!contact) return;
+  async function handleConfirmAddMembers(selected: ContactUser[]) {
+    if (!detail || selected.length === 0) return;
     try {
-      await addMember(detail.ledger.id, contact.userId, contact.displayName);
-      setSelectedContactId("");
+      await addMembers(
+        detail.ledger.id,
+        selected.map((c) => ({ userId: c.userId, displayName: c.displayName })),
+      );
+      setShowAddMembers(false);
       await refreshDetail(activeId);
-      showToast(`已添加 ${contact.displayName}`);
+      showToast(`已添加 ${selected.length} 位成员`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加成员失败");
     }
@@ -396,9 +398,20 @@ export function App() {
                   {ROLE_LABELS[myRole] || "成员"}
                 </span>
               </div>
-              <button type="button" className="btn btn-sm" onClick={() => setLedgerModal({ mode: "create" })}>
-                + 创建班级
-              </button>
+              <div className="row" style={{ gap: 6 }}>
+                {canEdit && activeLedgerSummary && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setLedgerModal({ mode: "carry", carryFrom: activeLedgerSummary })}
+                  >
+                    + 新增年级/学期
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={() => setLedgerModal({ mode: "create" })}>
+                  + 创建班级
+                </button>
+              </div>
             </div>
 
             {detail && tab === "timeline" && (
@@ -441,6 +454,9 @@ export function App() {
                     )}
                     <button type="button" className="btn" onClick={handleCopyWechat}>
                       复制群账单
+                    </button>
+                    <button type="button" className="btn" onClick={() => setShowAuditLogs(true)}>
+                      操作记录 ({detail.auditLogs.length})
                     </button>
                   </div>
                 </section>
@@ -708,36 +724,19 @@ export function App() {
                   </section>
                 )}
 
-                {/* Class Members (同学家长与管理员) */}
+                {/* Class Members (WeChat-style multi-select add) */}
                 <section className="card stack">
                   <div className="row-between">
-                    <h2 className="card-title" style={{ margin: 0 }}>班级成员</h2>
-                    <span className="chip">{members.length} 人</span>
-                  </div>
-
-                  {isOwner && !contactsDegraded && (
-                    <div className="row wrap">
-                      <select
-                        className="select"
-                        style={{ flex: 1, minWidth: 160 }}
-                        value={selectedContactId}
-                        onChange={(e) => setSelectedContactId(e.target.value)}
-                      >
-                        <option value="">选择互为好友的同学家长</option>
-                        {availableContacts.map((c) => (
-                          <option key={c.userId} value={c.userId}>{c.displayName}</option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={!selectedContactId}
-                        onClick={handleAddMember}
-                      >
+                    <div className="row" style={{ gap: 8 }}>
+                      <h2 className="card-title" style={{ margin: 0 }}>班级成员</h2>
+                      <span className="chip">{members.length} 人</span>
+                    </div>
+                    {isOwner && !contactsDegraded && (
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddMembers(true)}>
                         + 添加成员
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
                   <div className="stack" style={{ gap: 8 }}>
                     {members.map((m) => (
@@ -869,7 +868,7 @@ export function App() {
                         className="btn"
                         onClick={() => setLedgerModal({ mode: "edit", ledger: detail.ledger })}
                       >
-                        编辑班级信息
+                        编辑班级 / 年级学期
                       </button>
                     )}
                     {canEdit && activeLedgerSummary && (
@@ -878,7 +877,7 @@ export function App() {
                         className="btn"
                         onClick={() => setLedgerModal({ mode: "carry", carryFrom: activeLedgerSummary })}
                       >
-                        结转余额到新学期
+                        新增年级 / 学期
                       </button>
                     )}
                     {isOwner ? (
@@ -927,6 +926,26 @@ export function App() {
             showToast("已保存");
           }}
         />
+      )}
+
+      {showAddMembers && (
+        <AddMembersModal
+          contacts={availableContacts}
+          onClose={() => setShowAddMembers(false)}
+          onConfirm={handleConfirmAddMembers}
+        />
+      )}
+
+      {showAuditLogs && detail && (
+        <div className="modal-backdrop" onClick={() => setShowAuditLogs(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between" style={{ marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontSize: 18 }}>操作记录</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowAuditLogs(false)}>关闭</button>
+            </div>
+            <AuditLogList logs={detail.auditLogs} />
+          </div>
+        </div>
       )}
 
       <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />

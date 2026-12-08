@@ -181,18 +181,15 @@ func (app *App) handleListLedgers(w http.ResponseWriter, r *http.Request) {
 func (app *App) handleCreateLedger(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
-		Name                  string  `json:"name"`
-		Grade                 string  `json:"grade"`
-		Semester              string  `json:"semester"`
-		Term                  string  `json:"term"`
-		StudentCount          int     `json:"studentCount"`
-		Note                  string  `json:"note"`
-		InitialQuantity       float64 `json:"initialQuantity"`
-		InitialUnitPriceCents int64   `json:"initialUnitPriceCents"`
-		InitialBalanceCents   int64   `json:"initialBalanceCents"`
-		InitialFormula        string  `json:"initialFormula"`
-		InitialTitle          string  `json:"initialTitle"`
-		CarryFromLedgerID     string  `json:"carryFromLedgerId"`
+		Name              string `json:"name"`
+		Grade             string `json:"grade"`
+		Semester          string `json:"semester"`
+		Term              string `json:"term"`
+		StudentCount      int    `json:"studentCount"`
+		Note              string `json:"note"`
+		CarryFromLedgerID string `json:"carryFromLedgerId"`
+		CarryTitle        string `json:"carryTitle"`
+		CarryBalanceCents *int64 `json:"carryBalanceCents"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
@@ -205,29 +202,18 @@ func (app *App) handleCreateLedger(w http.ResponseWriter, r *http.Request) {
 	if in.StudentCount < 0 {
 		in.StudentCount = 0
 	}
-	if strings.TrimSpace(in.InitialFormula) != "" && in.CarryFromLedgerID == "" {
-		cents, err := EvalFormulaCents(in.InitialFormula)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "期初算式错误："+err.Error())
-			return
-		}
-		in.InitialBalanceCents = cents
-	}
 	l, err := app.store.CreateLedger(r.Context(), CreateLedgerInput{
-		OwnerID:               u.ID,
-		OwnerName:             u.Name,
-		Name:                  in.Name,
-		Grade:                 in.Grade,
-		Semester:              in.Semester,
-		Term:                  in.Term,
-		StudentCount:          in.StudentCount,
-		Note:                  in.Note,
-		InitialQuantity:       in.InitialQuantity,
-		InitialUnitPriceCents: in.InitialUnitPriceCents,
-		InitialBalanceCents:   in.InitialBalanceCents,
-		InitialFormula:        in.InitialFormula,
-		InitialTitle:          in.InitialTitle,
-		CarryFromLedgerID:     in.CarryFromLedgerID,
+		OwnerID:           u.ID,
+		OwnerName:         u.Name,
+		Name:              in.Name,
+		Grade:             in.Grade,
+		Semester:          in.Semester,
+		Term:              in.Term,
+		StudentCount:      in.StudentCount,
+		Note:              in.Note,
+		CarryFromLedgerID: in.CarryFromLedgerID,
+		CarryTitle:        in.CarryTitle,
+		CarryBalanceCents: in.CarryBalanceCents,
 	})
 	if err != nil {
 		handleStoreErr(w, err)
@@ -338,14 +324,19 @@ func (app *App) handleListMembers(w http.ResponseWriter, r *http.Request) {
 func (app *App) handleAddMember(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
-		UserID      string `json:"userId"`
-		DisplayName string `json:"displayName"`
+		UserID      string           `json:"userId"`
+		DisplayName string           `json:"displayName"`
+		Members     []AddMemberInput `json:"members"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	if err := app.store.AddMember(r.Context(), r.PathValue("id"), u.ID, in.UserID, in.DisplayName); err != nil {
+	list := in.Members
+	if len(list) == 0 && strings.TrimSpace(in.UserID) != "" {
+		list = []AddMemberInput{{UserID: in.UserID, DisplayName: in.DisplayName}}
+	}
+	if err := app.store.AddMembers(r.Context(), r.PathValue("id"), u.ID, list); err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			handleStoreErr(w, err)
 			return
@@ -409,7 +400,7 @@ func (app *App) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	e, err := app.store.CreateEntry(r.Context(), r.PathValue("id"), u.ID, in)
+	e, err := app.store.CreateEntry(r.Context(), r.PathValue("id"), u.ID, u.Name, in)
 	if err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			handleStoreErr(w, err)
@@ -428,7 +419,7 @@ func (app *App) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	e, err := app.store.UpdateEntry(r.Context(), r.PathValue("id"), u.ID, in)
+	e, err := app.store.UpdateEntry(r.Context(), r.PathValue("id"), u.ID, u.Name, in)
 	if err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			handleStoreErr(w, err)
@@ -442,7 +433,7 @@ func (app *App) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 
 func (app *App) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	if err := app.store.DeleteEntry(r.Context(), r.PathValue("id"), u.ID); err != nil {
+	if err := app.store.DeleteEntry(r.Context(), r.PathValue("id"), u.ID, u.Name); err != nil {
 		handleStoreErr(w, err)
 		return
 	}
@@ -458,7 +449,7 @@ func (app *App) handleSetItemReimbursed(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	if err := app.store.SetItemReimbursed(r.Context(), r.PathValue("id"), u.ID, in.Reimbursed); err != nil {
+	if err := app.store.SetItemReimbursed(r.Context(), r.PathValue("id"), u.ID, u.Name, in.Reimbursed); err != nil {
 		handleStoreErr(w, err)
 		return
 	}
@@ -479,7 +470,7 @@ func (app *App) handleReimbursePayer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请指定垫付人")
 		return
 	}
-	n, err := app.store.ReimbursePayer(r.Context(), r.PathValue("id"), u.ID, in.Payer, in.Reimbursed)
+	n, err := app.store.ReimbursePayer(r.Context(), r.PathValue("id"), u.ID, u.Name, in.Payer, in.Reimbursed)
 	if err != nil {
 		handleStoreErr(w, err)
 		return

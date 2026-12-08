@@ -119,12 +119,25 @@ export interface CategoryStat {
   count: number;
 }
 
+export interface AuditLog {
+  id: string;
+  ledgerId: string;
+  actorId: string;
+  actorName: string;
+  action: "create_entry" | "update_entry" | "delete_entry" | "reimburse" | string;
+  entryId: string;
+  entryTitle: string;
+  summary: string;
+  createdAt: string;
+}
+
 export interface LedgerDetail {
   ledger: Ledger;
   summary: LedgerSummary;
   entries: Entry[];
   reimbursements: PayerReimbursement[];
   categories: CategoryStat[];
+  auditLogs: AuditLog[];
 }
 
 export interface ShareLink {
@@ -156,4 +169,5 @@ export interface PublicShareData {
   summary?: LedgerSummary;
   entries?: Entry[];
   categories?: CategoryStat[];
+  auditLogs?: AuditLog[];
 }
