@@ -89,7 +89,7 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 		t.Fatal("expected error for future date")
 	}
 
-	// 创建第二个学期：一年级下学期（自动带入 t1 余额和默认标题「上学期结余」）
+	// 创建第二个学期：一年级下学期（自动带入 t1 余额和默认标题「上期结余」）
 	t2, err := store.CreateTerm(ctx, CreateTermInput{
 		ClassID:         cls.ID,
 		ActorID:         "u1",
@@ -105,11 +105,11 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d2.Summary.BalanceCents != 430000 || len(d2.Entries) != 1 || d2.Entries[0].Title != "上学期结余" {
+	if d2.Summary.BalanceCents != 430000 || len(d2.Entries) != 1 || d2.Entries[0].Title != "上期结余" {
 		t.Fatalf("unexpected t2 detail: bal=%d, entries=%+v", d2.Summary.BalanceCents, d2.Entries)
 	}
 
-	// 跨年级：二年级上学期（默认标题「上学年结余」）
+	// 跨年级：二年级上学期（默认标题「上期结余」）
 	t3, err := store.CreateTerm(ctx, CreateTermInput{
 		ClassID:         cls.ID,
 		ActorID:         "u1",
@@ -122,8 +122,8 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 		t.Fatal(err)
 	}
 	d3, _ := store.GetTermDetail(ctx, t3.ID, RoleOwner, false)
-	if len(d3.Entries) != 1 || d3.Entries[0].Title != "上学年结余" {
-		t.Fatalf("expected 上学年结余, got %+v", d3.Entries)
+	if len(d3.Entries) != 1 || d3.Entries[0].Title != "上期结余" {
+		t.Fatalf("expected 上期结余, got %+v", d3.Entries)
 	}
 
 	// 负余额结转测试：在 t3 中发生超支，使余额变为 -50.00 元，结转到 t4 后余额应为 -5000 分
@@ -151,7 +151,7 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d4.Summary.BalanceCents != -5000 || len(d4.Entries) != 1 || d4.Entries[0].Kind != "expense" || d4.Entries[0].Title != "上学期结余" {
+	if d4.Summary.BalanceCents != -5000 || len(d4.Entries) != 1 || d4.Entries[0].Kind != "expense" || d4.Entries[0].Title != "上期结余" {
 		t.Fatalf("negative carry-over failed: bal=%d, entries=%+v", d4.Summary.BalanceCents, d4.Entries)
 	}
 

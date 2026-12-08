@@ -4,7 +4,7 @@ id: classfee
 name: "班费账本"
 description: "班级费用记账与公示：按活动归集明细、算式核对、垫付报销、小票留存与微信免登录公示"
 icon: icon.svg
-version: 0.6.2
+version: 0.6.3
 services:
   frontend: {port: 80}
   backend: {port: 8000}

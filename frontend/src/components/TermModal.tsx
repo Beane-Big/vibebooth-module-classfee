@@ -58,11 +58,7 @@ export function TermModal({
 
   const defaultCarryCents = carryFrom ? carryFrom.summary.balanceCents : 0;
   const [carryBalanceInput, setCarryBalanceInput] = useState(carryFrom ? String(defaultCarryCents / 100) : "");
-  const [carryTitleManual, setCarryTitleManual] = useState(false);
-  const [carryTitle, setCarryTitle] = useState(() => {
-    if (!carryFrom) return "";
-    return defaultGrade !== carryFrom.grade && carryFrom.grade ? "上学年结余" : "上学期结余";
-  });
+  const [carryTitle, setCarryTitle] = useState(carryFrom ? "上期结余" : "");
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -70,14 +66,6 @@ export function TermModal({
   const grade = gradeSelect === "__custom__" ? gradeCustom.trim() : gradeSelect;
   const semester = semesterSelect === "__custom__" ? semesterCustom.trim() : semesterSelect;
   const displayName = formatClassTermName(classInfo.name, grade, semester);
-
-  function handleGradeChange(nextVal: string) {
-    setGradeSelect(nextVal);
-    if (carryFrom && !carryTitleManual) {
-      const nextG = nextVal === "__custom__" ? gradeCustom.trim() : nextVal;
-      setCarryTitle(nextG && carryFrom.grade && nextG !== carryFrom.grade ? "上学年结余" : "上学期结余");
-    }
-  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -106,7 +94,7 @@ export function TermModal({
           grade,
           semester,
           carryFromTermId: carryFrom?.id,
-          carryTitle: carryFrom ? carryTitle.trim() || "上学期结余" : undefined,
+          carryTitle: carryFrom ? carryTitle.trim() || "上期结余" : undefined,
           carryBalanceCents,
         });
         onSaved(res);
@@ -136,7 +124,7 @@ export function TermModal({
           <div className="grid-2">
             <div className="field">
               <label>年级</label>
-              <select className="select" value={gradeSelect} onChange={(e) => handleGradeChange(e.target.value)}>
+              <select className="select" value={gradeSelect} onChange={(e) => setGradeSelect(e.target.value)}>
                 {GRADE_OPTIONS.map((g) => (
                   <option key={g} value={g}>{g}</option>
                 ))}
@@ -146,12 +134,7 @@ export function TermModal({
                 <input
                   className="input"
                   value={gradeCustom}
-                  onChange={(e) => {
-                    setGradeCustom(e.target.value);
-                    if (carryFrom && !carryTitleManual) {
-                      setCarryTitle(e.target.value.trim() !== carryFrom.grade ? "上学年结余" : "上学期结余");
-                    }
-                  }}
+                  onChange={(e) => setGradeCustom(e.target.value)}
                   placeholder="输入年级"
                 />
               )}
@@ -191,10 +174,7 @@ export function TermModal({
                   <input
                     className="input"
                     value={carryTitle}
-                    onChange={(e) => {
-                      setCarryTitleManual(true);
-                      setCarryTitle(e.target.value);
-                    }}
+                    onChange={(e) => setCarryTitle(e.target.value)}
                   />
                 </div>
                 <div className="field">

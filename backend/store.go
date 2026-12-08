@@ -799,11 +799,7 @@ func (s *Store) CreateTerm(ctx context.Context, in CreateTermInput) (*Term, erro
 		}
 		carryTitle = strings.TrimSpace(in.CarryTitle)
 		if carryTitle == "" {
-			if grade != src.Grade {
-				carryTitle = "上学年结余"
-			} else {
-				carryTitle = "上学期结余"
-			}
+			carryTitle = "上期结余"
 		}
 	}
 
