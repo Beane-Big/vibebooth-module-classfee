@@ -80,6 +80,14 @@ export function parseYuanToCents(raw: string): number | null {
   return Math.round(n * 100);
 }
 
+export function parseSignedYuanToCents(raw: string): number | null {
+  const s = raw.trim().replace(/[,，¥￥元]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || Math.abs(n) > 1e9) return null;
+  return Math.round(n * 100);
+}
+
 export function parseQuantity(raw: string): number | null {
   const s = raw.trim();
   if (!s) return null;

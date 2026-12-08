@@ -126,6 +126,35 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 		t.Fatalf("expected 上学年结余, got %+v", d3.Entries)
 	}
 
+	// 负余额结转测试：在 t3 中发生超支，使余额变为 -50.00 元，结转到 t4 后余额应为 -5000 分
+	if _, err := store.CreateEntry(ctx, t3.ID, "u1", "家委妈妈", UpsertEntryInput{
+		Kind:       "expense",
+		Title:      "大型活动",
+		Category:   "活动演出",
+		OccurredOn: "2026-10-01",
+		Items:      []UpsertEntryItemInput{{Title: "场地费", Quantity: 1, UnitPriceCents: 435000}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t4, err := store.CreateTerm(ctx, CreateTermInput{
+		ClassID:         cls.ID,
+		ActorID:         "u1",
+		ActorName:       "家委妈妈",
+		Grade:           "二年级",
+		Semester:        "下学期",
+		CarryFromTermID: t3.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d4, err := store.GetTermDetail(ctx, t4.ID, RoleOwner, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d4.Summary.BalanceCents != -5000 || len(d4.Entries) != 1 || d4.Entries[0].Kind != "expense" || d4.Entries[0].Title != "上学期结余" {
+		t.Fatalf("negative carry-over failed: bal=%d, entries=%+v", d4.Summary.BalanceCents, d4.Entries)
+	}
+
 	// 班级级免登录公示：默认展示最新学期 t3，并支持通过 ?termId=t1 切换
 	secret, _ := loadOrCreateSecret(dir)
 	app := &App{store: store, people: newPeopleClient("http://core:8080", true), cookieSecret: secret, locks: newFailLimiter()}
@@ -140,7 +169,7 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	cookies := rec.Result().Cookies()
 
-	// 默认返回最新学期 t3
+	// 默认返回最新学期 t4
 	req = httptest.NewRequest("GET", "/api/classfee/s/"+sh.Token, nil)
 	req.AddCookie(cookies[0])
 	rec = httptest.NewRecorder()
@@ -148,12 +177,12 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 	var resp map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	activeTerm := resp["activeTerm"].(map[string]any)
-	if activeTerm["id"] != t3.ID {
-		t.Fatalf("default activeTerm = %v, want %s", activeTerm["id"], t3.ID)
+	if activeTerm["id"] != t4.ID {
+		t.Fatalf("default activeTerm = %v, want %s", activeTerm["id"], t4.ID)
 	}
 	terms := resp["terms"].([]any)
-	if len(terms) != 3 {
-		t.Fatalf("expected 3 terms in share response, got %d", len(terms))
+	if len(terms) != 4 {
+		t.Fatalf("expected 4 terms in share response, got %d", len(terms))
 	}
 
 	// 切换到 t1

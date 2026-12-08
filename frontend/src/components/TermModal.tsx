@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { GRADE_OPTIONS, SEMESTER_OPTIONS, formatClassTermName, formatYuan, parseYuanToCents } from "../format";
+import { GRADE_OPTIONS, SEMESTER_OPTIONS, formatClassTermName, formatYuan, parseSignedYuanToCents } from "../format";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { nextGradeOf } from "../lunar";
 import { createTerm, updateTerm } from "../platform";
@@ -56,7 +56,7 @@ export function TermModal({
   const [semesterSelect, setSemesterSelect] = useState(initS.select);
   const [semesterCustom, setSemesterCustom] = useState(initS.custom);
 
-  const defaultCarryCents = carryFrom ? Math.max(0, carryFrom.summary.balanceCents) : 0;
+  const defaultCarryCents = carryFrom ? carryFrom.summary.balanceCents : 0;
   const [carryBalanceInput, setCarryBalanceInput] = useState(carryFrom ? String(defaultCarryCents / 100) : "");
   const [carryTitleManual, setCarryTitleManual] = useState(false);
   const [carryTitle, setCarryTitle] = useState(() => {
@@ -94,7 +94,7 @@ export function TermModal({
       } else {
         let carryBalanceCents: number | undefined;
         if (carryFrom) {
-          const parsed = carryBalanceInput.trim() ? parseYuanToCents(carryBalanceInput) : 0;
+          const parsed = carryBalanceInput.trim() ? parseSignedYuanToCents(carryBalanceInput) : 0;
           if (parsed === null) {
             setError("结转余额格式不正确");
             setSaving(false);
@@ -187,7 +187,7 @@ export function TermModal({
             <div className="item-box">
               <div className="grid-2">
                 <div className="field">
-                  <label>结转收入名称</label>
+                  <label>结转名称</label>
                   <input
                     className="input"
                     value={carryTitle}
@@ -202,7 +202,6 @@ export function TermModal({
                   <input
                     className="input"
                     type="number"
-                    min="0"
                     step="0.01"
                     value={carryBalanceInput}
                     onChange={(e) => setCarryBalanceInput(e.target.value)}
@@ -211,7 +210,7 @@ export function TermModal({
               </div>
               <div className="row-between" style={{ fontSize: 12 }}>
                 <span className="muted">上期余额</span>
-                <strong className="num-income">¥{formatYuan(defaultCarryCents)}</strong>
+                <strong className={defaultCarryCents < 0 ? "num-danger" : "num-income"}>¥{formatYuan(defaultCarryCents)}</strong>
               </div>
             </div>
           )}

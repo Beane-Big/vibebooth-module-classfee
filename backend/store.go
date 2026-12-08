@@ -795,9 +795,7 @@ func (s *Store) CreateTerm(ctx context.Context, in CreateTermInput) (*Term, erro
 			if err != nil {
 				return nil, err
 			}
-			if sum.BalanceCents > 0 {
-				carryCents = sum.BalanceCents
-			}
+			carryCents = sum.BalanceCents
 		}
 		carryTitle = strings.TrimSpace(in.CarryTitle)
 		if carryTitle == "" {
@@ -836,25 +834,31 @@ func (s *Store) CreateTerm(ctx context.Context, in CreateTermInput) (*Term, erro
 		return nil, err
 	}
 
-	if carryCents > 0 {
+	if carryCents != 0 {
 		today := time.Now().Format("2006-01-02")
 		eid := uuid.NewString()
+		kind := "income"
+		absCents := carryCents
+		if carryCents < 0 {
+			kind = "expense"
+			absCents = -carryCents
+		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO term_entries (id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
-			VALUES (?, ?, ?, 'income', ?, '上期结转', ?, 0, '', ?, ?)
-		`, eid, t.ID, t.ClassID, carryTitle, today, now, now)
+			VALUES (?, ?, ?, ?, ?, '上期结转', ?, 0, '', ?, ?)
+		`, eid, t.ID, t.ClassID, kind, carryTitle, today, now, now)
 		if err != nil {
 			return nil, err
 		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO term_entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
 			VALUES (?, ?, ?, 1, ?, '', ?, '', 0, '', '', 0)
-		`, uuid.NewString(), eid, carryTitle, carryCents, carryCents)
+		`, uuid.NewString(), eid, carryTitle, absCents, absCents)
 		if err != nil {
 			return nil, err
 		}
 		_ = insertAuditLog(ctx, tx, t.ID, t.ClassID, in.ActorID, in.ActorName, "create_entry", eid, carryTitle,
-			fmt.Sprintf("结转收入「%s」+¥%s", carryTitle, formatYuan(carryCents)), now)
+			fmt.Sprintf("结转%s「%s」%s¥%s", kindCN(kind), carryTitle, kindSign(kind), formatYuan(absCents)), now)
 	}
 
 	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, in.ClassID)
