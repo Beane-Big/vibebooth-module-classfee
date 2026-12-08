@@ -2,12 +2,12 @@ export type TabId = "timeline" | "stats" | "share" | "settings";
 
 interface Props {
   tab: TabId;
-  canEdit: boolean;
   pendingCount: number;
+  canShare: boolean;
   onChange: (t: TabId) => void;
 }
 
-export function Nav({ tab, canEdit, pendingCount, onChange }: Props) {
+export function Nav({ tab, pendingCount, canShare, onChange }: Props) {
   return (
     <div className="nav-wrap">
       <nav className="nav" aria-label="主导航">
@@ -15,10 +15,10 @@ export function Nav({ tab, canEdit, pendingCount, onChange }: Props) {
           流水
         </button>
         <button type="button" className={`nav-btn ${tab === "stats" ? "active" : ""}`} onClick={() => onChange("stats")}>
-          报销与统计
+          报销统计
           {pendingCount > 0 && <span className="chip chip-warn" style={{ padding: "1px 6px", fontSize: 11 }}>{pendingCount}</span>}
         </button>
-        {canEdit && (
+        {canShare && (
           <button type="button" className={`nav-btn ${tab === "share" ? "active" : ""}`} onClick={() => onChange("share")}>
             分享
           </button>

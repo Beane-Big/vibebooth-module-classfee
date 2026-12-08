@@ -182,12 +182,6 @@ export function App() {
   const isOwner = myRole === "owner";
   const canEdit = myRole === "owner" || myRole === "admin";
 
-  useEffect(() => {
-    if (!canEdit && tab === "share") {
-      setTab("timeline");
-    }
-  }, [canEdit, tab]);
-
   // 9月1日后（新学年）或农历正月十五后（新学期）提醒
   const newTermPrompt = useMemo(() => {
     void promptDismissTick;
@@ -444,7 +438,7 @@ export function App() {
       <div className="backdrop" />
       {toast && <div className="toast">{toast}</div>}
 
-      {classes.length > 0 && <Nav tab={tab} canEdit={canEdit} pendingCount={pendingReimburseCount} onChange={setTab} />}
+      {classes.length > 0 && <Nav tab={!canEdit && tab === "share" ? "timeline" : tab} pendingCount={pendingReimburseCount} canShare={canEdit} onChange={setTab} />}
 
       <main className="content">
         {error && (
@@ -595,7 +589,7 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {detail && tab === "timeline" && (
+                  {detail && (tab === "timeline" || (!canEdit && tab === "share")) && (
                     <>
                       {/* Hero Summary Card */}
                       <section className="card">
@@ -1083,21 +1077,6 @@ export function App() {
         )}
       </main>
 
-      {viewingEntry && (
-        <EntryDetailModal
-          entry={viewingEntry}
-          canEdit={canEdit}
-          attachmentUrlOf={attachmentUrl}
-          onPreviewImage={(src) => setLightboxSrc(src)}
-          onEdit={() => {
-            const target = viewingEntry;
-            setViewingEntry(null);
-            setEntryModal({ kind: target.kind, editing: target });
-          }}
-          onClose={() => setViewingEntry(null)}
-        />
-      )}
-
       {classModal && (
         <ClassModal
           editing={classModal.mode === "edit" ? classModal.cls : null}
@@ -1106,7 +1085,6 @@ export function App() {
             setClassModal(null);
             await refreshAll(saved.id);
             if (isNew) {
-              // 创建班级后必须立即设置年级/学期
               setTermModal({ classInfo: saved, requiredFirst: true });
             } else {
               showToast("已保存");
@@ -1129,6 +1107,21 @@ export function App() {
             await refreshAll(savedTerm.classId, savedTerm.id);
             showToast("已保存");
           }}
+        />
+      )}
+
+      {viewingEntry && (
+        <EntryDetailModal
+          entry={viewingEntry}
+          canEdit={canEdit}
+          getAttachmentUrl={attachmentUrl}
+          onPreviewImage={setLightboxSrc}
+          onEdit={() => {
+            const target = viewingEntry;
+            setViewingEntry(null);
+            setEntryModal({ kind: target.kind, editing: target });
+          }}
+          onClose={() => setViewingEntry(null)}
         />
       )}
 

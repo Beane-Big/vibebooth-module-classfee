@@ -326,8 +326,8 @@ export function ShareApp() {
           entry={viewingEntry}
           canEdit={false}
           showAttachments={data.showAttachments}
-          attachmentUrlOf={(id) => publicAttachmentUrl(token, id)}
-          onPreviewImage={(src) => setLightboxSrc(src)}
+          getAttachmentUrl={(id) => publicAttachmentUrl(token, id)}
+          onPreviewImage={setLightboxSrc}
           onClose={() => setViewingEntry(null)}
         />
       )}

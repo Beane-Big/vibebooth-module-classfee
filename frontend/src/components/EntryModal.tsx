@@ -361,7 +361,7 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
               );
             })}
 
-            <button type="button" className="btn" style={{ width: "100%", borderRadius: 14 }} onClick={addItem}>
+            <button type="button" className="btn" style={{ width: "100%" }} onClick={addItem}>
               + 添加明细
             </button>
           </div>
