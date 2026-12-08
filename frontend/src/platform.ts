@@ -1,4 +1,15 @@
-import type { Attachment, Entry, Ledger, LedgerDetail, LedgerWithSummary, MeInfo, ShareLink } from "./types";
+import type {
+  Attachment,
+  ContactUser,
+  Entry,
+  Ledger,
+  LedgerDetail,
+  LedgerMember,
+  LedgerWithSummary,
+  MeInfo,
+  MemberRole,
+  ShareLink,
+} from "./types";
 
 const API_BASE = "/api/classfee";
 let redirectingToLogin = false;
@@ -39,17 +50,23 @@ export function fetchMe(): Promise<MeInfo> {
   return apiFetch<MeInfo>("/me");
 }
 
+export function fetchContacts(): Promise<{ contacts: ContactUser[]; degraded: boolean }> {
+  return apiFetch<{ contacts: ContactUser[]; degraded: boolean }>("/contacts");
+}
+
 export function listLedgers(): Promise<{ ledgers: LedgerWithSummary[] }> {
   return apiFetch<{ ledgers: LedgerWithSummary[] }>("/ledgers");
 }
 
 export function createLedger(payload: {
   name: string;
-  term?: string;
+  grade?: string;
+  semester?: string;
   studentCount?: number;
   note?: string;
+  initialQuantity?: number;
+  initialUnitPriceCents?: number;
   initialBalanceCents?: number;
-  initialFormula?: string;
   initialTitle?: string;
   carryFromLedgerId?: string;
 }): Promise<Ledger> {
@@ -61,10 +78,20 @@ export function createLedger(payload: {
 
 export function updateLedger(
   id: string,
-  payload: { name: string; term: string; studentCount: number; note: string },
+  payload: { name: string; grade: string; semester: string; studentCount: number; note: string },
 ): Promise<Ledger> {
   return apiFetch<Ledger>(`/ledgers/${encodeURIComponent(id)}`, {
     method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCategories(
+  id: string,
+  payload: { expenseCategories: string[]; incomeCategories: string[] },
+): Promise<Ledger> {
+  return apiFetch<Ledger>(`/ledgers/${encodeURIComponent(id)}/categories`, {
+    method: "PUT",
     body: JSON.stringify(payload),
   });
 }
@@ -79,6 +106,36 @@ export function getLedgerDetail(id: string): Promise<LedgerDetail> {
   return apiFetch<LedgerDetail>(`/ledgers/${encodeURIComponent(id)}/detail`);
 }
 
+export function listMembers(ledgerId: string): Promise<{ members: LedgerMember[] }> {
+  return apiFetch<{ members: LedgerMember[] }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`);
+}
+
+export function addMember(ledgerId: string, userId: string, displayName: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`, {
+    method: "POST",
+    body: JSON.stringify({ userId, displayName }),
+  });
+}
+
+export function setMemberRole(ledgerId: string, userId: string, role: Exclude<MemberRole, "owner">): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function removeMember(ledgerId: string, userId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function leaveLedger(ledgerId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/leave`, {
+    method: "POST",
+  });
+}
+
 export interface UpsertEntryPayload {
   kind: "income" | "expense";
   title: string;
@@ -87,7 +144,9 @@ export interface UpsertEntryPayload {
   note: string;
   items: {
     title: string;
-    formula: string;
+    quantity: number;
+    unitPriceCents: number;
+    formula?: string;
     amountCents: number;
     payer: string;
     reimbursed: boolean;

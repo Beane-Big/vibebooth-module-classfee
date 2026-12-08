@@ -1,62 +1,72 @@
 import { useState, type FormEvent } from "react";
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, evalFormulaCents, formatYuan, todayISO } from "../format";
-import { attachmentUrl, createEntry, deleteAttachment, updateEntry, uploadAttachment } from "../platform";
-import type { Attachment, Entry } from "../types";
+import { formatYuan, parseQuantity, parseYuanToCents, todayISO } from "../format";
+import { attachmentUrl, createEntry, deleteAttachment, updateCategories, updateEntry, uploadAttachment } from "../platform";
+import type { Attachment, Entry, Ledger } from "../types";
 
 interface DraftItem {
   key: string;
   title: string;
-  expr: string;
+  quantity: string;
+  unitPrice: string;
   payer: string;
   reimbursed: boolean;
   note: string;
 }
 
 interface Props {
-  ledgerId: string;
-  studentCount: number;
+  ledger: Ledger;
   initialKind: "income" | "expense";
   editing?: Entry | null;
   onClose: () => void;
   onSaved: () => void;
+  onCategoriesUpdated: (ledger: Ledger) => void;
 }
 
 function makeKey() {
   return Math.random().toString(36).slice(2, 10);
 }
 
-export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClose, onSaved }: Props) {
+export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onCategoriesUpdated }: Props) {
   const [kind, setKind] = useState<"income" | "expense">(editing?.kind ?? initialKind);
+  const [expenseCats, setExpenseCats] = useState<string[]>(ledger.expenseCategories);
+  const [incomeCats, setIncomeCats] = useState<string[]>(ledger.incomeCategories);
   const [title, setTitle] = useState(editing?.title ?? "");
   const [category, setCategory] = useState(
-    editing?.category ?? (initialKind === "income" ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]),
+    editing?.category ?? (initialKind === "income" ? ledger.incomeCategories[0] ?? "" : ledger.expenseCategories[0] ?? ""),
   );
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
   const [occurredOn, setOccurredOn] = useState(editing?.occurredOn ?? todayISO());
   const [note, setNote] = useState(editing?.note ?? "");
   const [items, setItems] = useState<DraftItem[]>(() => {
     if (editing && editing.items.length > 0) {
-      return editing.items.map((it) => ({
-        key: it.id,
-        title: it.title,
-        expr: it.formula || String(it.amountCents / 100),
-        payer: it.payer,
-        reimbursed: it.reimbursed,
-        note: it.note,
-      }));
+      return editing.items.map((it) => {
+        const qty = it.quantity > 0 ? it.quantity : 1;
+        const unitCents = it.unitPriceCents > 0 ? it.unitPriceCents : Math.round(it.amountCents / qty);
+        return {
+          key: it.id,
+          title: it.title,
+          quantity: String(qty),
+          unitPrice: String(unitCents / 100),
+          payer: it.payer,
+          reimbursed: it.reimbursed,
+          note: it.note,
+        };
+      });
     }
-    return [{ key: makeKey(), title: "", expr: "", payer: "", reimbursed: false, note: "" }];
+    return [{ key: makeKey(), title: "", quantity: "1", unitPrice: "", payer: "", reimbursed: false, note: "" }];
   });
   const [existingAttachments, setExistingAttachments] = useState<Attachment[]>(editing?.attachments ?? []);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const categories = kind === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const categories = kind === "income" ? incomeCats : expenseCats;
 
   function switchKind(next: "income" | "expense") {
     setKind(next);
-    const list = next === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-    if (!list.includes(category)) setCategory(list[0]);
+    const list = next === "income" ? incomeCats : expenseCats;
+    if (!list.includes(category)) setCategory(list[0] ?? "");
   }
 
   function updateItem(key: string, patch: Partial<DraftItem>) {
@@ -64,7 +74,7 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
   }
 
   function addItem() {
-    setItems((prev) => [...prev, { key: makeKey(), title: "", expr: "", payer: "", reimbursed: false, note: "" }]);
+    setItems((prev) => [...prev, { key: makeKey(), title: "", quantity: "1", unitPrice: "", payer: "", reimbursed: false, note: "" }]);
   }
 
   function removeItem(key: string) {
@@ -72,16 +82,42 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
   }
 
   function fillPerStudent(perStudent: number) {
-    if (!studentCount || studentCount <= 0) return;
+    if (!ledger.studentCount || ledger.studentCount <= 0) return;
     setItems((prev) => {
       const next = [...prev];
-      next[0] = { ...next[0], expr: `${studentCount}*${perStudent}` };
+      next[0] = { ...next[0], quantity: String(ledger.studentCount), unitPrice: String(perStudent) };
       return next;
     });
   }
 
-  const evaluated = items.map((it) => evalFormulaCents(it.expr));
-  const totalCents = evaluated.reduce((acc, r) => acc + (r.cents ?? 0), 0);
+  async function handleQuickAddCategory() {
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+    const nextExp = kind === "expense" && !expenseCats.includes(trimmed) ? [...expenseCats, trimmed] : expenseCats;
+    const nextInc = kind === "income" && !incomeCats.includes(trimmed) ? [...incomeCats, trimmed] : incomeCats;
+    try {
+      const updated = await updateCategories(ledger.id, {
+        expenseCategories: nextExp,
+        incomeCategories: nextInc,
+      });
+      setExpenseCats(updated.expenseCategories);
+      setIncomeCats(updated.incomeCategories);
+      setCategory(trimmed);
+      setNewCatName("");
+      setAddingCat(false);
+      onCategoriesUpdated(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "添加分类失败");
+    }
+  }
+
+  const itemTotals = items.map((it) => {
+    const q = parseQuantity(it.quantity);
+    const u = parseYuanToCents(it.unitPrice);
+    if (q === null || u === null) return null;
+    return Math.round(q * u);
+  });
+  const totalCents = itemTotals.reduce<number>((acc, v) => acc + (v ?? 0), 0);
 
   async function handleRemoveExistingAtt(attId: string) {
     try {
@@ -103,9 +139,10 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
     const builtItems = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      const res = evalFormulaCents(it.expr);
-      if (res.error || res.cents === null) {
-        setError(`第 ${i + 1} 条明细金额或算式不正确`);
+      const qty = parseQuantity(it.quantity);
+      const unitCents = parseYuanToCents(it.unitPrice);
+      if (qty === null || unitCents === null) {
+        setError(`第 ${i + 1} 条明细的数量或单价不正确`);
         return;
       }
       const itemTitle = it.title.trim() || (items.length === 1 ? title.trim() : "");
@@ -113,11 +150,11 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
         setError(`请填写第 ${i + 1} 条明细名称`);
         return;
       }
-      const hasOp = /[+\-*/×÷xX()]/.test(it.expr);
       builtItems.push({
         title: itemTitle,
-        formula: hasOp ? it.expr.trim() : "",
-        amountCents: res.cents,
+        quantity: qty,
+        unitPriceCents: unitCents,
+        amountCents: Math.round(qty * unitCents),
         payer: kind === "expense" ? it.payer.trim() : "",
         reimbursed: kind === "expense" && it.payer.trim() !== "" ? it.reimbursed : false,
         note: it.note.trim(),
@@ -134,7 +171,7 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
         note: note.trim(),
         items: builtItems,
       };
-      const saved = editing ? await updateEntry(editing.id, payload) : await createEntry(ledgerId, payload);
+      const saved = editing ? await updateEntry(editing.id, payload) : await createEntry(ledger.id, payload);
       for (const f of pendingFiles) {
         await uploadAttachment(saved.id, f);
       }
@@ -195,15 +232,36 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
                   {c}
                 </button>
               ))}
+              {!addingCat ? (
+                <button type="button" className="btn btn-sm" onClick={() => setAddingCat(true)}>
+                  + 新增分类
+                </button>
+              ) : (
+                <div className="row" style={{ gap: 6 }}>
+                  <input
+                    className="input"
+                    style={{ width: 120, padding: "5px 10px", fontSize: 13 }}
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    autoFocus
+                  />
+                  <button type="button" className="btn btn-sm btn-primary" onClick={handleQuickAddCategory}>
+                    确定
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => { setAddingCat(false); setNewCatName(""); }}>
+                    取消
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {kind === "income" && studentCount > 0 && (
+          {kind === "income" && ledger.studentCount > 0 && (
             <div className="row wrap" style={{ gap: 6 }}>
-              <span className="muted">按 {studentCount} 人速算：</span>
+              <span className="muted">按 {ledger.studentCount} 人：</span>
               {[50, 100, 200].map((v) => (
                 <button key={v} type="button" className="btn btn-sm" onClick={() => fillPerStudent(v)}>
-                  {studentCount}×{v}
+                  {ledger.studentCount} × {v}元
                 </button>
               ))}
             </div>
@@ -211,42 +269,54 @@ export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClo
 
           <div className="stack" style={{ gap: 10 }}>
             <div className="row-between">
-              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)" }}>明细项（支持直接填金额或算式）</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)" }}>明细项</span>
               <button type="button" className="btn btn-sm" onClick={addItem}>+ 添加明细</button>
             </div>
 
             {items.map((it, idx) => {
-              const ev = evaluated[idx];
+              const subCents = itemTotals[idx];
               return (
                 <div key={it.key} className="item-box">
+                  <div className="field">
+                    <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称（可留空同上）"}</label>
+                    <input
+                      className="input"
+                      value={it.title}
+                      onChange={(e) => updateItem(it.key, { title: e.target.value })}
+                    />
+                  </div>
+
                   <div className="grid-2">
                     <div className="field">
-                      <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称（可留空同上）"}</label>
+                      <label>数量</label>
                       <input
                         className="input"
-                        value={it.title}
-                        onChange={(e) => updateItem(it.key, { title: e.target.value })}
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={it.quantity}
+                        onChange={(e) => updateItem(it.key, { quantity: e.target.value })}
+                        required
                       />
                     </div>
                     <div className="field">
-                      <label>金额 / 算式</label>
+                      <label>单价（元）</label>
                       <input
                         className="input"
-                        value={it.expr}
-                        onChange={(e) => updateItem(it.key, { expr: e.target.value })}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={it.unitPrice}
+                        onChange={(e) => updateItem(it.key, { unitPrice: e.target.value })}
                         required
                       />
                     </div>
                   </div>
 
-                  {it.expr.trim() && (
+                  {subCents !== null && (
                     <div className="row-between" style={{ fontSize: 12 }}>
                       <span className="muted">小计</span>
-                      {ev.error ? (
-                        <span className="num-danger">{ev.error}</span>
-                      ) : (
-                        <strong>¥{formatYuan(ev.cents ?? 0)}</strong>
-                      )}
+                      <strong>¥{formatYuan(subCents)}</strong>
                     </div>
                   )}
 

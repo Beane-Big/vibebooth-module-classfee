@@ -3,14 +3,36 @@ export interface MeInfo {
   name: string;
 }
 
+export type MemberRole = "owner" | "admin" | "member";
+
+export interface ContactUser {
+  userId: string;
+  displayName: string;
+  photo?: string;
+}
+
+export interface LedgerMember {
+  ledgerId: string;
+  userId: string;
+  role: MemberRole;
+  displayName: string;
+  photo?: string;
+  joinedAt: string;
+}
+
 export interface Ledger {
   id: string;
   ownerId: string;
   ownerName: string;
   name: string;
+  grade: string;
+  semester: string;
   term: string;
   studentCount: number;
   note: string;
+  expenseCategories: string[];
+  incomeCategories: string[];
+  myRole?: MemberRole;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,6 +53,8 @@ export interface EntryItem {
   id: string;
   entryId: string;
   title: string;
+  quantity: number;
+  unitPriceCents: number;
   formula: string;
   amountCents: number;
   payer: string;
@@ -117,7 +141,10 @@ export interface ShareLink {
 
 export interface PublicShareData {
   name: string;
+  grade: string;
+  semester: string;
   term: string;
+  fullName: string;
   studentCount: number;
   note: string;
   ownerName: string;

@@ -1,7 +1,34 @@
-import type { LedgerDetail } from "./types";
+import type { EntryItem, Ledger, LedgerDetail } from "./types";
+
+export const GRADE_OPTIONS = [
+  "一年级",
+  "二年级",
+  "三年级",
+  "四年级",
+  "五年级",
+  "六年级",
+  "初一",
+  "初二",
+  "初三",
+  "高一",
+  "高二",
+  "高三",
+];
+
+export const SEMESTER_OPTIONS = ["上学期", "下学期", "全学年"];
 
 export const EXPENSE_CATEGORIES = ["活动演出", "学习用品", "班级物资", "节日礼品", "餐饮零食", "其他"];
 export const INCOME_CATEGORIES = ["班费收取", "学科余额", "上期结转", "退款返现", "其他"];
+
+export function formatClassFullName(l: Pick<Ledger, "grade" | "semester" | "term" | "name">): string {
+  if (l.grade || l.semester) {
+    return `${l.grade || ""}${l.semester || ""}${l.name || ""}`;
+  }
+  if (l.term) {
+    return `${l.term}${l.name || ""}`;
+  }
+  return l.name || "";
+}
 
 export function todayISO(): string {
   const d = new Date();
@@ -29,111 +56,33 @@ export function formatYuanPlain(cents: number): string {
   return neg ? `-${trimmed}` : trimmed;
 }
 
-// Client-side safe arithmetic parser matching backend/formula.go
-export function evalFormulaCents(raw: string): { cents: number | null; error?: string } {
-  const s = raw
-    .replace(/[×xX]/g, "*")
-    .replace(/÷/g, "/")
-    .replace(/（/g, "(")
-    .replace(/）/g, ")")
-    .replace(/＋/g, "+")
-    .replace(/－/g, "-")
-    .replace(/[,，¥￥元]/g, "")
-    .trim();
-
-  if (!s) return { cents: null };
-
-  let pos = 0;
-  const skip = () => {
-    while (pos < s.length && /\s/.test(s[pos])) pos++;
-  };
-
-  const parseExpr = (): number => {
-    let left = parseTerm();
-    for (;;) {
-      skip();
-      if (pos >= s.length) break;
-      const op = s[pos];
-      if (op !== "+" && op !== "-") break;
-      pos++;
-      const right = parseTerm();
-      left = op === "+" ? left + right : left - right;
-    }
-    return left;
-  };
-
-  const parseTerm = (): number => {
-    let left = parseUnary();
-    for (;;) {
-      skip();
-      if (pos >= s.length) break;
-      const op = s[pos];
-      if (op !== "*" && op !== "/") break;
-      pos++;
-      const right = parseUnary();
-      if (op === "/") {
-        if (right === 0) throw new Error("除数不能为 0");
-        left /= right;
-      } else {
-        left *= right;
-      }
-    }
-    return left;
-  };
-
-  const parseUnary = (): number => {
-    skip();
-    if (pos < s.length && (s[pos] === "+" || s[pos] === "-")) {
-      const op = s[pos++];
-      const v = parseUnary();
-      return op === "-" ? -v : v;
-    }
-    return parsePrimary();
-  };
-
-  const parsePrimary = (): number => {
-    skip();
-    if (pos >= s.length) throw new Error("算式不完整");
-    if (s[pos] === "(") {
-      pos++;
-      const v = parseExpr();
-      skip();
-      if (pos >= s.length || s[pos] !== ")") throw new Error("缺少右括号");
-      pos++;
-      return v;
-    }
-    const start = pos;
-    let hasDot = false;
-    while (pos < s.length) {
-      const ch = s[pos];
-      if (ch >= "0" && ch <= "9") pos++;
-      else if (ch === "." && !hasDot) {
-        hasDot = true;
-        pos++;
-      } else break;
-    }
-    if (start === pos) throw new Error("包含无效字符");
-    const num = Number(s.slice(start, pos));
-    if (!Number.isFinite(num)) throw new Error("数字无效");
-    return num;
-  };
-
-  try {
-    const val = parseExpr();
-    skip();
-    if (pos !== s.length) return { cents: null, error: "算式格式不正确" };
-    if (!Number.isFinite(val)) return { cents: null, error: "结果无效" };
-    if (val < 0) return { cents: null, error: "金额不能为负数" };
-    if (val > 1e9) return { cents: null, error: "金额超出范围" };
-    return { cents: Math.round(val * 100) };
-  } catch (e) {
-    return { cents: null, error: e instanceof Error ? e.message : "算式错误" };
+export function formatItemCalc(it: Pick<EntryItem, "quantity" | "unitPriceCents" | "formula">): string {
+  if (it.formula) return it.formula;
+  if (it.quantity && it.quantity !== 1 && it.unitPriceCents > 0) {
+    return `${it.quantity} × ¥${formatYuanPlain(it.unitPriceCents)}`;
   }
+  return "";
+}
+
+export function parseYuanToCents(raw: string): number | null {
+  const s = raw.trim().replace(/[,，¥￥元]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 1e9) return null;
+  return Math.round(n * 100);
+}
+
+export function parseQuantity(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return 1;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0 || n > 1e7) return null;
+  return n;
 }
 
 export function formatWechatReport(detail: LedgerDetail): string {
   const { ledger, summary, entries } = detail;
-  const header = ledger.term ? `${ledger.name}（${ledger.term}）班费明细` : `${ledger.name} 班费明细`;
+  const header = `${formatClassFullName(ledger)} 班费明细`;
   const lines: string[] = [
     `【${header}】`,
     `总收入：${formatYuanPlain(summary.totalIncomeCents)}元 | 总支出：${formatYuanPlain(summary.totalExpenseCents)}元`,
@@ -144,11 +93,12 @@ export function formatWechatReport(detail: LedgerDetail): string {
   entries.forEach((e, idx) => {
     const sign = e.kind === "income" ? "+" : "-";
     lines.push(`${idx + 1}. ${e.title}（${e.occurredOn}） ${sign}${formatYuanPlain(e.totalCents)}元`);
-    if (e.items.length > 1 || (e.items.length === 1 && (e.items[0].formula || e.items[0].payer))) {
+    if (e.items.length > 1 || e.items.some((it) => formatItemCalc(it) || it.payer)) {
       e.items.forEach((it, j) => {
         const parts: string[] = [];
         if (it.payer) parts.push(`${it.payer}垫付`);
-        if (it.formula) parts.push(`${it.formula} = ${formatYuanPlain(it.amountCents)}元`);
+        const calc = formatItemCalc(it);
+        if (calc) parts.push(`${calc} = ${formatYuanPlain(it.amountCents)}元`);
         else parts.push(`${formatYuanPlain(it.amountCents)}元`);
         lines.push(`   ${j + 1}) ${it.title}：${parts.join("，")}`);
       });

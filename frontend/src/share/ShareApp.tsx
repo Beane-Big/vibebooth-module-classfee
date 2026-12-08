@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Lightbox } from "../components/Lightbox";
-import { formatYuan } from "../format";
+import { formatClassFullName, formatItemCalc, formatYuan } from "../format";
 import type { PublicShareData } from "../types";
 import { extractShareToken, fetchPublicShare, publicAttachmentUrl, unlockPublicShare } from "./api";
 
@@ -25,7 +25,8 @@ export function ShareApp() {
     try {
       const res = await fetchPublicShare(token);
       setData(res);
-      document.title = res.term ? `${res.name}（${res.term}）班费公示` : `${res.name} 班费公示`;
+      const full = res.fullName || formatClassFullName(res);
+      document.title = `${full} 班费公示`;
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载失败");
     } finally {
@@ -56,6 +57,8 @@ export function ShareApp() {
     return descOrder ? [...list].reverse() : list;
   }, [data, kindFilter, descOrder]);
 
+  const displayTitle = data ? (data.fullName || formatClassFullName(data)) : "";
+
   return (
     <div className="app">
       <div className="backdrop" />
@@ -67,10 +70,9 @@ export function ShareApp() {
         ) : !data.unlocked ? (
           <div className="card stack" style={{ maxWidth: 420, margin: "48px auto" }}>
             <div className="row-between">
-              <h1 style={{ margin: 0, fontSize: 20 }}>{data.name}</h1>
+              <h1 style={{ margin: 0, fontSize: 20 }}>{displayTitle}</h1>
               <span className="chip chip-accent">班费公示</span>
             </div>
-            {data.term && <div className="muted">{data.term}</div>}
             <form className="stack" onSubmit={handleUnlock}>
               {unlockErr && <div className="error-box">{unlockErr}</div>}
               <div className="field">
@@ -94,8 +96,7 @@ export function ShareApp() {
             <section className="card">
               <div className="row-between wrap" style={{ marginBottom: 8 }}>
                 <div className="row wrap" style={{ gap: 8 }}>
-                  <h1 style={{ margin: 0, fontSize: 20 }}>{data.name}</h1>
-                  {data.term && <span className="chip">{data.term}</span>}
+                  <h1 style={{ margin: 0, fontSize: 20 }}>{displayTitle}</h1>
                   {data.studentCount > 0 && <span className="chip">{data.studentCount} 人</span>}
                 </div>
                 <span className="chip chip-accent">班费公示</span>
@@ -162,20 +163,23 @@ export function ShareApp() {
                     </div>
                   </div>
 
-                  {(entry.items.length > 1 || entry.items.some((it) => it.formula || it.payer)) && (
+                  {(entry.items.length > 1 || entry.items.some((it) => formatItemCalc(it) || it.payer)) && (
                     <div className="entry-items">
-                      {entry.items.map((it) => (
-                        <div key={it.id} className="entry-item-row">
-                          <div className="row wrap" style={{ gap: 6 }}>
-                            <span>{it.title}</span>
-                            {it.formula && <span className="formula-tag">{it.formula}</span>}
-                            {it.payer && <span className="chip">{it.payer}垫付</span>}
+                      {entry.items.map((it) => {
+                        const calc = formatItemCalc(it);
+                        return (
+                          <div key={it.id} className="entry-item-row">
+                            <div className="row wrap" style={{ gap: 6 }}>
+                              <span>{it.title}</span>
+                              {calc && <span className="formula-tag">{calc}</span>}
+                              {it.payer && <span className="chip">{it.payer}垫付</span>}
+                            </div>
+                            <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                              ¥{formatYuan(it.amountCents)}
+                            </strong>
                           </div>
-                          <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                            ¥{formatYuan(it.amountCents)}
-                          </strong>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Beane-Big/vibebooth/packages/sdk-go/auth"
@@ -17,6 +18,7 @@ import (
 
 type App struct {
 	store        *Store
+	people       *peopleClient
 	cookieSecret []byte
 	locks        *failLimiter
 }
@@ -30,6 +32,11 @@ func main() {
 	if addr == "" {
 		addr = ":8000"
 	}
+	peopleURL := os.Getenv("PEOPLE_URL")
+	if peopleURL == "" {
+		peopleURL = "http://core:8080"
+	}
+	standalone := os.Getenv("STANDALONE") == "1"
 
 	store, err := NewStore(dataDir)
 	if err != nil {
@@ -46,12 +53,13 @@ func main() {
 
 	app := &App{
 		store:        store,
+		people:       newPeopleClient(peopleURL, standalone),
 		cookieSecret: secret,
 		locks:        newFailLimiter(),
 	}
 
 	var authMW func(http.Handler) http.Handler
-	if os.Getenv("STANDALONE") == "1" {
+	if standalone {
 		slog.Info("运行在独立模式（STANDALONE=1）")
 		authMW = auth.Standalone("本地家长")
 	} else {
@@ -84,11 +92,18 @@ func (app *App) routes(authMW func(http.Handler) http.Handler) http.Handler {
 	// 以下管理接口全部经过 Vibebooth 令牌校验
 	priv := http.NewServeMux()
 	priv.HandleFunc("GET /api/classfee/me", app.handleMe)
+	priv.HandleFunc("GET /api/classfee/contacts", app.handleContacts)
 	priv.HandleFunc("GET /api/classfee/ledgers", app.handleListLedgers)
 	priv.HandleFunc("POST /api/classfee/ledgers", app.handleCreateLedger)
 	priv.HandleFunc("PATCH /api/classfee/ledgers/{id}", app.handleUpdateLedger)
+	priv.HandleFunc("PUT /api/classfee/ledgers/{id}/categories", app.handleUpdateCategories)
 	priv.HandleFunc("DELETE /api/classfee/ledgers/{id}", app.handleDeleteLedger)
 	priv.HandleFunc("GET /api/classfee/ledgers/{id}/detail", app.handleLedgerDetail)
+	priv.HandleFunc("GET /api/classfee/ledgers/{id}/members", app.handleListMembers)
+	priv.HandleFunc("POST /api/classfee/ledgers/{id}/members", app.handleAddMember)
+	priv.HandleFunc("PATCH /api/classfee/ledgers/{id}/members/{userId}", app.handleSetMemberRole)
+	priv.HandleFunc("DELETE /api/classfee/ledgers/{id}/members/{userId}", app.handleRemoveMember)
+	priv.HandleFunc("POST /api/classfee/ledgers/{id}/leave", app.handleLeaveLedger)
 	priv.HandleFunc("POST /api/classfee/ledgers/{id}/entries", app.handleCreateEntry)
 	priv.HandleFunc("PUT /api/classfee/entries/{id}", app.handleUpdateEntry)
 	priv.HandleFunc("DELETE /api/classfee/entries/{id}", app.handleDeleteEntry)
@@ -121,7 +136,7 @@ func handleStoreErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "记录不存在")
 	case errors.Is(err, errForbidden):
-		writeError(w, http.StatusForbidden, "无权操作此账本")
+		writeError(w, http.StatusForbidden, "无权操作此班级账本")
 	default:
 		slog.Error("数据库操作失败", "err", err)
 		writeError(w, http.StatusInternalServerError, "服务器内部错误")
@@ -133,6 +148,23 @@ func (app *App) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":   u.ID,
 		"name": u.Name,
+	})
+}
+
+func (app *App) handleContacts(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	contacts, degraded := app.people.MutualContacts(r.Context(), u.ID)
+	out := make([]map[string]any, 0, len(contacts))
+	for _, c := range contacts {
+		out = append(out, map[string]any{
+			"userId":      strconv.FormatInt(c.ID, 10),
+			"displayName": c.label(),
+			"photo":       c.Photo,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"contacts": out,
+		"degraded": degraded,
 	})
 }
 
@@ -149,21 +181,25 @@ func (app *App) handleListLedgers(w http.ResponseWriter, r *http.Request) {
 func (app *App) handleCreateLedger(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
-		Name                string `json:"name"`
-		Term                string `json:"term"`
-		StudentCount        int    `json:"studentCount"`
-		Note                string `json:"note"`
-		InitialBalanceCents int64  `json:"initialBalanceCents"`
-		InitialFormula      string `json:"initialFormula"`
-		InitialTitle        string `json:"initialTitle"`
-		CarryFromLedgerID   string `json:"carryFromLedgerId"`
+		Name                  string  `json:"name"`
+		Grade                 string  `json:"grade"`
+		Semester              string  `json:"semester"`
+		Term                  string  `json:"term"`
+		StudentCount          int     `json:"studentCount"`
+		Note                  string  `json:"note"`
+		InitialQuantity       float64 `json:"initialQuantity"`
+		InitialUnitPriceCents int64   `json:"initialUnitPriceCents"`
+		InitialBalanceCents   int64   `json:"initialBalanceCents"`
+		InitialFormula        string  `json:"initialFormula"`
+		InitialTitle          string  `json:"initialTitle"`
+		CarryFromLedgerID     string  `json:"carryFromLedgerId"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
 	if strings.TrimSpace(in.Name) == "" {
-		writeError(w, http.StatusBadRequest, "请填写账本名称")
+		writeError(w, http.StatusBadRequest, "请填写班级名称")
 		return
 	}
 	if in.StudentCount < 0 {
@@ -178,16 +214,20 @@ func (app *App) handleCreateLedger(w http.ResponseWriter, r *http.Request) {
 		in.InitialBalanceCents = cents
 	}
 	l, err := app.store.CreateLedger(r.Context(), CreateLedgerInput{
-		OwnerID:             u.ID,
-		OwnerName:           u.Name,
-		Name:                in.Name,
-		Term:                in.Term,
-		StudentCount:        in.StudentCount,
-		Note:                in.Note,
-		InitialBalanceCents: in.InitialBalanceCents,
-		InitialFormula:      in.InitialFormula,
-		InitialTitle:        in.InitialTitle,
-		CarryFromLedgerID:   in.CarryFromLedgerID,
+		OwnerID:               u.ID,
+		OwnerName:             u.Name,
+		Name:                  in.Name,
+		Grade:                 in.Grade,
+		Semester:              in.Semester,
+		Term:                  in.Term,
+		StudentCount:          in.StudentCount,
+		Note:                  in.Note,
+		InitialQuantity:       in.InitialQuantity,
+		InitialUnitPriceCents: in.InitialUnitPriceCents,
+		InitialBalanceCents:   in.InitialBalanceCents,
+		InitialFormula:        in.InitialFormula,
+		InitialTitle:          in.InitialTitle,
+		CarryFromLedgerID:     in.CarryFromLedgerID,
 	})
 	if err != nil {
 		handleStoreErr(w, err)
@@ -200,7 +240,8 @@ func (app *App) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
 		Name         string `json:"name"`
-		Term         string `json:"term"`
+		Grade        string `json:"grade"`
+		Semester     string `json:"semester"`
 		StudentCount int    `json:"studentCount"`
 		Note         string `json:"note"`
 	}
@@ -209,13 +250,31 @@ func (app *App) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(in.Name) == "" {
-		writeError(w, http.StatusBadRequest, "请填写账本名称")
+		writeError(w, http.StatusBadRequest, "请填写班级名称")
 		return
 	}
 	if in.StudentCount < 0 {
 		in.StudentCount = 0
 	}
-	l, err := app.store.UpdateLedger(r.Context(), r.PathValue("id"), u.ID, in.Name, in.Term, in.StudentCount, in.Note)
+	l, err := app.store.UpdateLedger(r.Context(), r.PathValue("id"), u.ID, in.Name, in.Grade, in.Semester, in.StudentCount, in.Note)
+	if err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+func (app *App) handleUpdateCategories(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	var in struct {
+		ExpenseCategories []string `json:"expenseCategories"`
+		IncomeCategories  []string `json:"incomeCategories"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	l, err := app.store.UpdateCategories(r.Context(), r.PathValue("id"), u.ID, in.ExpenseCategories, in.IncomeCategories)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
@@ -235,16 +294,112 @@ func (app *App) handleDeleteLedger(w http.ResponseWriter, r *http.Request) {
 func (app *App) handleLedgerDetail(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	id := r.PathValue("id")
-	if _, err := app.store.GetLedgerOwned(r.Context(), id, u.ID); err != nil {
+	role, err := app.store.MemberRole(r.Context(), id, u.ID)
+	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	detail, err := app.store.GetLedgerDetail(r.Context(), id, true)
+	detail, err := app.store.GetLedgerDetail(r.Context(), id, role, true)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (app *App) handleListMembers(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	id := r.PathValue("id")
+	if _, err := app.store.MemberRole(r.Context(), id, u.ID); err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	members, err := app.store.ListMembers(r.Context(), id)
+	if err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	ids := make([]string, 0, len(members))
+	for _, m := range members {
+		ids = append(ids, m.UserID)
+	}
+	profiles, _ := app.people.UsersByIDs(r.Context(), ids, u.ID)
+	for i := range members {
+		if p, ok := profiles[members[i].UserID]; ok {
+			members[i].DisplayName = p.label()
+			members[i].Photo = p.Photo
+		} else if members[i].DisplayName == "" {
+			members[i].DisplayName = members[i].UserID
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": members})
+}
+
+func (app *App) handleAddMember(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	var in struct {
+		UserID      string `json:"userId"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if err := app.store.AddMember(r.Context(), r.PathValue("id"), u.ID, in.UserID, in.DisplayName); err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
+}
+
+func (app *App) handleSetMemberRole(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	var in struct {
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if err := app.store.SetMemberRole(r.Context(), r.PathValue("id"), u.ID, r.PathValue("userId"), in.Role); err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (app *App) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	if err := app.store.RemoveMember(r.Context(), r.PathValue("id"), u.ID, r.PathValue("userId")); err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (app *App) handleLeaveLedger(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	if err := app.store.LeaveLedger(r.Context(), r.PathValue("id"), u.ID); err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (app *App) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
@@ -374,13 +529,13 @@ func (app *App) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 
 func (app *App) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	att, ownerID, err := app.store.GetAttachment(r.Context(), r.PathValue("id"))
+	att, err := app.store.GetAttachment(r.Context(), r.PathValue("id"))
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	if ownerID != u.ID {
-		writeError(w, http.StatusForbidden, "无权查看此凭证")
+	if _, err := app.store.MemberRole(r.Context(), att.LedgerID, u.ID); err != nil {
+		handleStoreErr(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", att.ContentType)
@@ -452,24 +607,28 @@ func formatYuan(cents int64) string {
 	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
 }
 
+func formatQty(q float64) string {
+	return strconv.FormatFloat(q, 'f', -1, 64)
+}
+
 func (app *App) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	id := r.PathValue("id")
-	if _, err := app.store.GetLedgerOwned(r.Context(), id, u.ID); err != nil {
+	role, err := app.store.MemberRole(r.Context(), id, u.ID)
+	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	detail, err := app.store.GetLedgerDetail(r.Context(), id, false)
+	detail, err := app.store.GetLedgerDetail(r.Context(), id, role, false)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
 
 	var buf bytes.Buffer
-	// UTF-8 BOM for Excel on Windows/macOS
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"日期", "类型", "活动/事项", "分类", "明细名称", "算式", "金额(元)", "垫付人", "报销状态", "活动后余额(元)", "备注"})
+	_ = cw.Write([]string{"日期", "类型", "活动/事项", "分类", "明细名称", "数量", "单价(元)", "金额(元)", "垫付人", "报销状态", "活动后余额(元)", "备注"})
 
 	for _, e := range detail.Entries {
 		kindLabel := "支出"
@@ -503,7 +662,8 @@ func (app *App) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 				e.Title,
 				e.Category,
 				it.Title,
-				it.Formula,
+				formatQty(it.Quantity),
+				formatYuan(it.UnitPriceCents),
 				amt,
 				it.Payer,
 				reimLabel,
@@ -514,7 +674,7 @@ func (app *App) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	cw.Flush()
 
-	filename := strings.ReplaceAll(detail.Ledger.Name, "\"", "") + "-班费明细.csv"
+	filename := strings.ReplaceAll(detail.Ledger.FullName(), "\"", "") + "-班费明细.csv"
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	_, _ = w.Write(buf.Bytes())

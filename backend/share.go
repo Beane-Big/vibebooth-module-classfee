@@ -64,7 +64,10 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 
 	out := map[string]any{
 		"name":            ledger.Name,
+		"grade":           ledger.Grade,
+		"semester":        ledger.Semester,
 		"term":            ledger.Term,
+		"fullName":        ledger.FullName(),
 		"studentCount":    ledger.StudentCount,
 		"note":            ledger.Note,
 		"ownerName":       ledger.OwnerName,
@@ -75,7 +78,7 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 	}
 
 	if app.isShareUnlocked(r, sh) {
-		detail, err := app.store.GetLedgerDetail(r.Context(), sh.LedgerID, sh.ShowAttachments)
+		detail, err := app.store.GetLedgerDetail(r.Context(), sh.LedgerID, "", sh.ShowAttachments)
 		if err != nil {
 			slog.Error("读取公示明细失败", "err", err)
 			writeError(w, http.StatusInternalServerError, "读取失败")
@@ -97,7 +100,7 @@ func (app *App) handlePublicShareUnlock(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if wait := app.locks.blocked(sh.ID); wait > 0 {
-		writeError(w, http.StatusTooManyRequests, "输错次数过多，请 "+strconv.Itoa(int(wait.Minutes())+1)+" 分钟后再试")
+		writeError(w, http.StatusTooManyRequests, "输错次数太多，请 "+strconv.Itoa(int(wait.Minutes())+1)+" 分钟后再试")
 		return
 	}
 	var in struct {
@@ -133,7 +136,7 @@ func (app *App) handlePublicShareAttachment(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "此公示未开放凭证查看")
 		return
 	}
-	att, _, err := app.store.GetAttachment(r.Context(), r.PathValue("id"))
+	att, err := app.store.GetAttachment(r.Context(), r.PathValue("id"))
 	if errors.Is(err, errNotFound) {
 		writeError(w, http.StatusNotFound, "凭证不存在")
 		return
