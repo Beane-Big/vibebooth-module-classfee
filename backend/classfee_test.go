@@ -68,6 +68,16 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 校验数量为 0 被拦截
+	if _, err := store.CreateEntry(ctx, t1.ID, "u1", "家委妈妈", UpsertEntryInput{
+		Kind:       "expense",
+		Title:      "数量为零",
+		OccurredOn: "2026-10-21",
+		Items:      []UpsertEntryItemInput{{Title: "测试", Quantity: 0, UnitPriceCents: 100}},
+	}); err == nil {
+		t.Fatal("expected error for quantity 0")
+	}
+
 	// 校验未来日期被拦截
 	future := time.Now().UTC().Add(48 * time.Hour).Format("2006-01-02")
 	if _, err := store.CreateEntry(ctx, t1.ID, "u1", "家委妈妈", UpsertEntryInput{

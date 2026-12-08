@@ -573,6 +573,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 16px;
+  overscroll-behavior: contain;
 }
 
 .modal {
@@ -580,6 +581,7 @@ body {
   max-width: 560px;
   max-height: 90vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 22px;
@@ -607,6 +609,7 @@ body {
   justify-content: center;
   padding: 20px;
   cursor: zoom-out;
+  overscroll-behavior: contain;
 }
 .lightbox img {
   max-width: 100%;

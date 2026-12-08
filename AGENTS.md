@@ -8,9 +8,9 @@
 - 不写登录代码。后端使用 SDK `github.com/Beane-Big/vibebooth/packages/sdk-go/auth` 校验网关注入的令牌。
 - 班级成员与权限收敛在应用内部（参考 `family-score`）：
   - 通过平台核心 `http://core:8080/api/platform/ext/v1/users/{id}/contacts?mutual=1` 读取当前用户的互为好友联系人，通过 `GET /api/platform/ext/v1/users?ids=...&viewer=<sub >` 批量解析姓名与头像。独立模式或平台不可用时自动降级。
-  - **创建者（`owner`）**：编辑班级信息、解散班级、添加/移除同学家长成员、设置/取消管理员、记账/报销、配置分类标签与免登录公示链接。
+  - **创建者（`owner`）**：编辑班级信息、解散班级、添加/移除班级成员、设置/取消管理员、记账/报销、配置分类标签与免登录公示链接。
   - **管理员（`admin`）**：记账/报销、配置分类标签与免登录公示链接、退出班级。
-  - **同学家长（`member`）**：只读查看班费流水、小票凭证、统计与导出，可自行创建新班级或退出当前班级。
+  - **班级成员（`member`）**：只读查看班费流水、小票凭证、统计与导出，可自行创建新班级或退出当前班级。
 - 后端必须保留免鉴权的 `GET /api/classfee/health`，正常时返回 2xx。
 - 前端与平台打交道统一经过 `frontend/src/platform.ts`，收到 `401` 时必须用当前窗口跳 `/login?next=...`，严禁调用 `location.reload()`。
 - 公示分享页不需要登录，靠平台的 `public-share` 特权：网关对 `/apps/classfee/s/` 和 `/api/classfee/s/` 不做登录校验。

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface Props {
   src: string | null;
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export function Lightbox({ src, alt, onClose }: Props) {
+  useBodyScrollLock(!!src);
   useEffect(() => {
     if (!src) return;
     const onKey = (e: KeyboardEvent) => {

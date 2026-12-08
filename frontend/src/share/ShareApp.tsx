@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AuditLogList } from "../components/AuditLogList";
+import { EntryCard } from "../components/EntryCard";
 import { EntryDetailModal } from "../components/EntryDetailModal";
 import { Lightbox } from "../components/Lightbox";
-import { formatClassTermName, formatItemCalc, formatTermLabel, formatYuan } from "../format";
+import { formatClassTermName, formatTermLabel, formatYuan } from "../format";
 import type { Entry, PublicShareData } from "../types";
 import { extractShareToken, fetchPublicShare, publicAttachmentUrl, unlockPublicShare } from "./api";
 
@@ -200,66 +201,15 @@ export function ShareApp() {
                       <div className="card empty-state">暂无记录</div>
                     ) : (
                       entries.map((entry) => (
-                        <article
+                        <EntryCard
                           key={entry.id}
-                          className="card entry-card"
-                          style={{ cursor: "pointer" }}
-                          onClick={() => setViewingEntry(entry)}
-                        >
-                          <div className="entry-head">
-                            <div>
-                              <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
-                                <h3 className="entry-title">{entry.title}</h3>
-                                {entry.category && <span className="chip">{entry.category}</span>}
-                              </div>
-                              <div className="muted">{entry.occurredOn}</div>
-                            </div>
-                            <div className={`entry-amount ${entry.kind === "income" ? "num-income" : ""}`}>
-                              {entry.kind === "income" ? "+" : "-"}¥{formatYuan(entry.totalCents)}
-                            </div>
-                          </div>
-
-                          {entry.items.length > 0 && (
-                            <div className="entry-items">
-                              {entry.items.map((it) => {
-                                const calc = formatItemCalc(it);
-                                return (
-                                  <div key={it.id} className="entry-item-row">
-                                    <div className="row wrap" style={{ gap: 6 }}>
-                                      <span>{it.title}</span>
-                                      {calc && <span className="formula-tag">{calc}</span>}
-                                      {it.payer && <span className="chip">{it.payer}垫付</span>}
-                                    </div>
-                                    <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                                      ¥{formatYuan(it.amountCents)}
-                                    </strong>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
-
-                          {data.showAttachments && entry.attachments.length > 0 && (
-                            <div className="thumbs" onClick={(e) => e.stopPropagation()}>
-                              {entry.attachments.map((att) => (
-                                <img
-                                  key={att.id}
-                                  className="thumb"
-                                  src={publicAttachmentUrl(token, att.id)}
-                                  alt={att.filename}
-                                  loading="lazy"
-                                  onClick={() => setLightboxSrc(publicAttachmentUrl(token, att.id))}
-                                />
-                              ))}
-                            </div>
-                          )}
-
-                          <div className="entry-footer">
-                            <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
-                          </div>
-                        </article>
+                          entry={entry}
+                          canEdit={false}
+                          showAttachments={data.showAttachments}
+                          getAttachmentUrl={(id) => publicAttachmentUrl(token, id)}
+                          onView={() => setViewingEntry(entry)}
+                          onPreviewImage={setLightboxSrc}
+                        />
                       ))
                     )}
 

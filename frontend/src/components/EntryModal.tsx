@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatYuan, parseQuantity, parseYuanToCents, todayISO } from "../format";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { attachmentUrl, createEntry, deleteAttachment, updateCategories, updateEntry, uploadAttachment } from "../platform";
 import type { Attachment, ClassInfo, Entry } from "../types";
 
@@ -28,6 +29,10 @@ function makeKey() {
 }
 
 export function EntryModal({ classInfo, termId, initialKind, editing, onClose, onSaved, onCategoriesUpdated }: Props) {
+  useBodyScrollLock(true);
+  const titleRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pendingFocusKey = useRef<string | null>(null);
+
   const [kind, setKind] = useState<"income" | "expense">(editing?.kind ?? initialKind);
   const [expenseCats, setExpenseCats] = useState<string[]>(classInfo.expenseCategories);
   const [incomeCats, setIncomeCats] = useState<string[]>(classInfo.incomeCategories);
@@ -62,6 +67,17 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const key = pendingFocusKey.current;
+    if (!key) return;
+    const el = titleRefs.current[key];
+    if (el) {
+      el.focus();
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      pendingFocusKey.current = null;
+    }
+  }, [items]);
+
   const categories = kind === "income" ? incomeCats : expenseCats;
 
   function switchKind(next: "income" | "expense") {
@@ -75,7 +91,9 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
   }
 
   function addItem() {
-    setItems((prev) => [...prev, { key: makeKey(), title: "", quantity: "1", unitPrice: "", payer: "", reimbursed: false, note: "" }]);
+    const key = makeKey();
+    pendingFocusKey.current = key;
+    setItems((prev) => [...prev, { key, title: "", quantity: "1", unitPrice: "", payer: "", reimbursed: false, note: "" }]);
   }
 
   function removeItem(key: string) {
@@ -150,9 +168,13 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
         return;
       }
       const qty = parseQuantity(it.quantity);
+      if (qty === null || qty <= 0) {
+        setError(`第 ${i + 1} 条明细的数量必须大于 0`);
+        return;
+      }
       const unitCents = parseYuanToCents(it.unitPrice);
-      if (qty === null || unitCents === null) {
-        setError(`第 ${i + 1} 条明细的数量或单价不正确`);
+      if (unitCents === null) {
+        setError(`第 ${i + 1} 条明细的单价不正确`);
         return;
       }
       builtItems.push({
@@ -282,6 +304,9 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
                   <div className="field">
                     <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称"}</label>
                     <input
+                      ref={(el) => {
+                        titleRefs.current[it.key] = el;
+                      }}
                       className="input"
                       value={it.title}
                       onChange={(e) => updateItem(it.key, { title: e.target.value })}
@@ -295,7 +320,7 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
                       <input
                         className="input"
                         type="number"
-                        min="0"
+                        min="0.0001"
                         step="any"
                         value={it.quantity}
                         onChange={(e) => updateItem(it.key, { quantity: e.target.value })}

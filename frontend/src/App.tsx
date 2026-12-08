@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AddMembersModal } from "./components/AddMembersModal";
 import { AuditLogList } from "./components/AuditLogList";
 import { ClassModal } from "./components/ClassModal";
+import { EntryCard } from "./components/EntryCard";
 import { EntryDetailModal } from "./components/EntryDetailModal";
 import { EntryModal } from "./components/EntryModal";
 import { Lightbox } from "./components/Lightbox";
 import { Nav, type TabId } from "./components/Nav";
 import { TermModal } from "./components/TermModal";
-import { formatClassTermName, formatItemCalc, formatTermLabel, formatWechatReport, formatYuan } from "./format";
+import { formatClassTermName, formatTermLabel, formatWechatReport, formatYuan } from "./format";
+import { useBodyScrollLock } from "./hooks/useBodyScrollLock";
 import { dismissTermPrompt, getNewTermSuggestion, isTermPromptDismissed } from "./lunar";
 import {
   addMembers,
@@ -48,7 +50,7 @@ const LAST_TERM_KEY = "classfee_last_term";
 const ROLE_LABELS: Record<string, string> = {
   owner: "创建者",
   admin: "管理员",
-  member: "同学家长",
+  member: "班级成员",
 };
 
 export function App() {
@@ -85,6 +87,8 @@ export function App() {
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  useBodyScrollLock(showAuditLogs);
 
   // Share form
   const [shareCode, setShareCode] = useState("");
@@ -497,7 +501,7 @@ export function App() {
                   )}
                   {activeClass.studentCount > 0 && <span className="chip">{activeClass.studentCount} 人</span>}
                   <span className={`chip ${isOwner ? "chip-accent" : myRole === "admin" ? "chip-success" : ""}`}>
-                    {ROLE_LABELS[myRole] || "成员"}
+                    {ROLE_LABELS[myRole] || "班级成员"}
                   </span>
                 </div>
                 <button type="button" className="btn btn-sm" onClick={() => setClassModal({ mode: "create" })}>
@@ -658,84 +662,16 @@ export function App() {
                         <div className="card empty-state">暂无记录</div>
                       ) : (
                         displayedEntries.map((entry) => (
-                          <article
+                          <EntryCard
                             key={entry.id}
-                            className="card entry-card"
-                            style={{ cursor: "pointer" }}
-                            onClick={() => setViewingEntry(entry)}
-                          >
-                            <div className="entry-head">
-                              <div>
-                                <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
-                                  <h3 className="entry-title">{entry.title}</h3>
-                                  {entry.category && <span className="chip">{entry.category}</span>}
-                                </div>
-                                <div className="muted">{entry.occurredOn}</div>
-                              </div>
-                              <div className={`entry-amount ${entry.kind === "income" ? "num-income" : ""}`}>
-                                {entry.kind === "income" ? "+" : "-"}¥{formatYuan(entry.totalCents)}
-                              </div>
-                            </div>
-
-                            {entry.items.length > 0 && (
-                              <div className="entry-items">
-                                {entry.items.map((it) => {
-                                  const calc = formatItemCalc(it);
-                                  return (
-                                    <div key={it.id} className="entry-item-row">
-                                      <div className="row wrap" style={{ gap: 6 }}>
-                                        <span>{it.title}</span>
-                                        {calc && <span className="formula-tag">{calc}</span>}
-                                        {it.payer && (
-                                          <span className={`chip ${it.reimbursed ? "chip-success" : "chip-warn"}`}>
-                                            {it.payer} · {it.reimbursed ? "已报销" : "待报销"}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                                        ¥{formatYuan(it.amountCents)}
-                                      </strong>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
-
-                            {entry.attachments.length > 0 && (
-                              <div className="thumbs" onClick={(e) => e.stopPropagation()}>
-                                {entry.attachments.map((att) => (
-                                  <img
-                                    key={att.id}
-                                    className="thumb"
-                                    src={attachmentUrl(att.id)}
-                                    alt={att.filename}
-                                    loading="lazy"
-                                    onClick={() => setLightboxSrc(attachmentUrl(att.id))}
-                                  />
-                                ))}
-                              </div>
-                            )}
-
-                            <div className="entry-footer">
-                              <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
-                              {canEdit && (
-                                <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() => setEntryModal({ kind: entry.kind, editing: entry })}
-                                  >
-                                    编辑
-                                  </button>
-                                  <button type="button" className="btn btn-sm btn-danger" onClick={() => handleDeleteEntry(entry)}>
-                                    删除
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </article>
+                            entry={entry}
+                            canEdit={canEdit}
+                            getAttachmentUrl={attachmentUrl}
+                            onView={() => setViewingEntry(entry)}
+                            onPreviewImage={setLightboxSrc}
+                            onEdit={() => setEntryModal({ kind: entry.kind, editing: entry })}
+                            onDelete={() => handleDeleteEntry(entry)}
+                          />
                         ))
                       )}
                     </>

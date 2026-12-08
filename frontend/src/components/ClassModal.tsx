@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { createClass, updateClass } from "../platform";
 import type { ClassInfo } from "../types";
 
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function ClassModal({ editing, onClose, onSaved }: Props) {
+  useBodyScrollLock(true);
   const [name, setName] = useState(editing?.name ?? "");
   const [studentCount, setStudentCount] = useState(editing?.studentCount ? String(editing.studentCount) : "");
   const [note, setNote] = useState(editing?.note ?? "");

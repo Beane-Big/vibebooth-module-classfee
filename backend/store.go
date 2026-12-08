@@ -1306,9 +1306,9 @@ func validateEntryInput(in *UpsertEntryInput) error {
 			if it.UnitPriceCents <= 0 {
 				it.UnitPriceCents = cents
 			}
-		} else if it.UnitPriceCents > 0 || it.Quantity > 0 {
+		} else {
 			if it.Quantity <= 0 {
-				it.Quantity = 1
+				return fmt.Errorf("第 %d 条明细数量必须大于 0", i+1)
 			}
 			if it.UnitPriceCents < 0 {
 				return fmt.Errorf("第 %d 条明细单价不能为负", i+1)
@@ -1316,11 +1316,8 @@ func validateEntryInput(in *UpsertEntryInput) error {
 			if it.UnitPriceCents > 0 {
 				it.AmountCents = int64(math.Round(it.Quantity * float64(it.UnitPriceCents)))
 			} else if it.AmountCents > 0 {
-				it.UnitPriceCents = it.AmountCents
+				it.UnitPriceCents = int64(math.Round(float64(it.AmountCents) / it.Quantity))
 			}
-		}
-		if it.Quantity <= 0 {
-			it.Quantity = 1
 		}
 		if it.AmountCents < 0 {
 			return fmt.Errorf("第 %d 条明细金额不能为负", i+1)

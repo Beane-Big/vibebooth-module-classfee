@@ -1,4 +1,5 @@
 import { formatYuan, formatYuanPlain } from "../format";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import type { Entry } from "../types";
 
 interface Props {
@@ -20,6 +21,7 @@ export function EntryDetailModal({
   onEdit,
   onClose,
 }: Props) {
+  useBodyScrollLock(true);
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>

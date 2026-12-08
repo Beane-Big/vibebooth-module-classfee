@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import type { ContactUser } from "../types";
 
 interface Props {
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function AddMembersModal({ contacts, onClose, onConfirm }: Props) {
+  useBodyScrollLock(true);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);

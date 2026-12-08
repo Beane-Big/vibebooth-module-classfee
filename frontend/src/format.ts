@@ -65,12 +65,11 @@ export function formatYuanPlain(cents: number): string {
   return neg ? `-${trimmed}` : trimmed;
 }
 
-export function formatItemCalc(it: Pick<EntryItem, "quantity" | "unitPriceCents" | "formula">): string {
+export function formatItemCalc(it: Pick<EntryItem, "quantity" | "unitPriceCents" | "formula" | "amountCents">): string {
   if (it.formula) return it.formula;
-  if (it.quantity && it.quantity !== 1 && it.unitPriceCents > 0) {
-    return `${it.quantity} × ¥${formatYuanPlain(it.unitPriceCents)}`;
-  }
-  return "";
+  const qty = it.quantity > 0 ? it.quantity : 1;
+  const unitCents = it.unitPriceCents > 0 ? it.unitPriceCents : Math.round(it.amountCents / qty);
+  return `${qty} × ¥${formatYuanPlain(unitCents)}`;
 }
 
 export function parseYuanToCents(raw: string): number | null {
@@ -83,7 +82,7 @@ export function parseYuanToCents(raw: string): number | null {
 
 export function parseQuantity(raw: string): number | null {
   const s = raw.trim();
-  if (!s) return 1;
+  if (!s) return null;
   const n = Number(s);
   if (!Number.isFinite(n) || n <= 0 || n > 1e7) return null;
   return n;

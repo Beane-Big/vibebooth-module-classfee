@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { GRADE_OPTIONS, SEMESTER_OPTIONS, formatClassTermName, formatYuan, parseYuanToCents } from "../format";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { nextGradeOf } from "../lunar";
 import { createTerm, updateTerm } from "../platform";
 import type { ClassInfo, Term, TermWithSummary } from "../types";
@@ -32,6 +33,7 @@ export function TermModal({
   onClose,
   onSaved,
 }: Props) {
+  useBodyScrollLock(true);
   const defaultGrade = editing
     ? editing.grade
     : suggestedGrade ||
