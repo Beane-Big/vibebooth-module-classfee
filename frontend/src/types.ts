@@ -1,0 +1,132 @@
+export interface MeInfo {
+  id: string;
+  name: string;
+}
+
+export interface Ledger {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  term: string;
+  studentCount: number;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LedgerSummary {
+  totalIncomeCents: number;
+  totalExpenseCents: number;
+  balanceCents: number;
+  pendingReimburseCents: number;
+  entryCount: number;
+}
+
+export interface LedgerWithSummary extends Ledger {
+  summary: LedgerSummary;
+}
+
+export interface EntryItem {
+  id: string;
+  entryId: string;
+  title: string;
+  formula: string;
+  amountCents: number;
+  payer: string;
+  reimbursed: boolean;
+  reimbursedAt: string;
+  note: string;
+  sortOrder: number;
+}
+
+export interface Attachment {
+  id: string;
+  entryId: string;
+  ledgerId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface Entry {
+  id: string;
+  ledgerId: string;
+  kind: "income" | "expense";
+  title: string;
+  category: string;
+  occurredOn: string;
+  sortOrder: number;
+  note: string;
+  totalCents: number;
+  runningBalanceCents: number;
+  items: EntryItem[];
+  attachments: Attachment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReimburseItem {
+  itemId: string;
+  entryId: string;
+  entryTitle: string;
+  occurredOn: string;
+  title: string;
+  formula: string;
+  amountCents: number;
+  reimbursed: boolean;
+  reimbursedAt: string;
+  note: string;
+}
+
+export interface PayerReimbursement {
+  payer: string;
+  pendingCents: number;
+  reimbursedCents: number;
+  totalCents: number;
+  pendingCount: number;
+  items: ReimburseItem[];
+}
+
+export interface CategoryStat {
+  category: string;
+  amountCents: number;
+  count: number;
+}
+
+export interface LedgerDetail {
+  ledger: Ledger;
+  summary: LedgerSummary;
+  entries: Entry[];
+  reimbursements: PayerReimbursement[];
+  categories: CategoryStat[];
+}
+
+export interface ShareLink {
+  id: string;
+  ledgerId: string;
+  token: string;
+  code: string;
+  expiresAt: string;
+  revoked: boolean;
+  showAttachments: boolean;
+  viewCount: number;
+  createdAt: string;
+}
+
+export interface PublicShareData {
+  name: string;
+  term: string;
+  studentCount: number;
+  note: string;
+  ownerName: string;
+  expiresAt: string;
+  needCode: boolean;
+  unlocked: boolean;
+  showAttachments: boolean;
+  updatedAt?: string;
+  summary?: LedgerSummary;
+  entries?: Entry[];
+  categories?: CategoryStat[];
+}

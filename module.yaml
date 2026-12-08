@@ -1,0 +1,14 @@
+# 模块清单：平台靠它认识这个模块，规则见 https://github.com/Beane-Big/vibebooth/blob/main/docs/module-spec.md
+platform: 1
+id: classfee
+name: "班费账本"
+description: "班级费用记账与公示：按活动归集明细、算式核对、垫付报销、小票留存与微信免登录公示"
+icon: icon.svg
+version: 0.1.0
+services:
+  frontend: {port: 80}
+  backend: {port: 8000}
+menus:
+  - {id: home, name: "班费账本", path: /apps/classfee/, default: [user]}
+# 公示链接 /apps/classfee/s/<令牌> 不需要登录，班级群里的家长打开即可查账和看小票；安装时要管理员确认。
+privileges: [public-share]

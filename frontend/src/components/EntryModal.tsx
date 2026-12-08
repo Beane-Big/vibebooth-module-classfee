@@ -1,0 +1,367 @@
+import { useState, type FormEvent } from "react";
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, evalFormulaCents, formatYuan, todayISO } from "../format";
+import { attachmentUrl, createEntry, deleteAttachment, updateEntry, uploadAttachment } from "../platform";
+import type { Attachment, Entry } from "../types";
+
+interface DraftItem {
+  key: string;
+  title: string;
+  expr: string;
+  payer: string;
+  reimbursed: boolean;
+  note: string;
+}
+
+interface Props {
+  ledgerId: string;
+  studentCount: number;
+  initialKind: "income" | "expense";
+  editing?: Entry | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function makeKey() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export function EntryModal({ ledgerId, studentCount, initialKind, editing, onClose, onSaved }: Props) {
+  const [kind, setKind] = useState<"income" | "expense">(editing?.kind ?? initialKind);
+  const [title, setTitle] = useState(editing?.title ?? "");
+  const [category, setCategory] = useState(
+    editing?.category ?? (initialKind === "income" ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]),
+  );
+  const [occurredOn, setOccurredOn] = useState(editing?.occurredOn ?? todayISO());
+  const [note, setNote] = useState(editing?.note ?? "");
+  const [items, setItems] = useState<DraftItem[]>(() => {
+    if (editing && editing.items.length > 0) {
+      return editing.items.map((it) => ({
+        key: it.id,
+        title: it.title,
+        expr: it.formula || String(it.amountCents / 100),
+        payer: it.payer,
+        reimbursed: it.reimbursed,
+        note: it.note,
+      }));
+    }
+    return [{ key: makeKey(), title: "", expr: "", payer: "", reimbursed: false, note: "" }];
+  });
+  const [existingAttachments, setExistingAttachments] = useState<Attachment[]>(editing?.attachments ?? []);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const categories = kind === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
+  function switchKind(next: "income" | "expense") {
+    setKind(next);
+    const list = next === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    if (!list.includes(category)) setCategory(list[0]);
+  }
+
+  function updateItem(key: string, patch: Partial<DraftItem>) {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  }
+
+  function addItem() {
+    setItems((prev) => [...prev, { key: makeKey(), title: "", expr: "", payer: "", reimbursed: false, note: "" }]);
+  }
+
+  function removeItem(key: string) {
+    setItems((prev) => (prev.length > 1 ? prev.filter((it) => it.key !== key) : prev));
+  }
+
+  function fillPerStudent(perStudent: number) {
+    if (!studentCount || studentCount <= 0) return;
+    setItems((prev) => {
+      const next = [...prev];
+      next[0] = { ...next[0], expr: `${studentCount}*${perStudent}` };
+      return next;
+    });
+  }
+
+  const evaluated = items.map((it) => evalFormulaCents(it.expr));
+  const totalCents = evaluated.reduce((acc, r) => acc + (r.cents ?? 0), 0);
+
+  async function handleRemoveExistingAtt(attId: string) {
+    try {
+      await deleteAttachment(attId);
+      setExistingAttachments((prev) => prev.filter((a) => a.id !== attId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除凭证失败");
+    }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (!title.trim()) {
+      setError("请填写标题");
+      return;
+    }
+
+    const builtItems = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const res = evalFormulaCents(it.expr);
+      if (res.error || res.cents === null) {
+        setError(`第 ${i + 1} 条明细金额或算式不正确`);
+        return;
+      }
+      const itemTitle = it.title.trim() || (items.length === 1 ? title.trim() : "");
+      if (!itemTitle) {
+        setError(`请填写第 ${i + 1} 条明细名称`);
+        return;
+      }
+      const hasOp = /[+\-*/×÷xX()]/.test(it.expr);
+      builtItems.push({
+        title: itemTitle,
+        formula: hasOp ? it.expr.trim() : "",
+        amountCents: res.cents,
+        payer: kind === "expense" ? it.payer.trim() : "",
+        reimbursed: kind === "expense" && it.payer.trim() !== "" ? it.reimbursed : false,
+        note: it.note.trim(),
+      });
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        kind,
+        title: title.trim(),
+        category,
+        occurredOn,
+        note: note.trim(),
+        items: builtItems,
+      };
+      const saved = editing ? await updateEntry(editing.id, payload) : await createEntry(ledgerId, payload);
+      for (const f of pendingFiles) {
+        await uploadAttachment(saved.id, f);
+      }
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 style={{ margin: 0, fontSize: 18 }}>{editing ? "编辑记录" : "记一笔"}</h3>
+          <button type="button" className="btn btn-sm" onClick={onClose}>关闭</button>
+        </div>
+
+        <form className="stack" onSubmit={handleSubmit}>
+          {error && <div className="error-box">{error}</div>}
+
+          <div className="row-between wrap">
+            <div className="seg">
+              <button type="button" className={kind === "expense" ? "active" : ""} onClick={() => switchKind("expense")}>
+                支出 / 活动
+              </button>
+              <button type="button" className={kind === "income" ? "active" : ""} onClick={() => switchKind("income")}>
+                收入 / 收班费
+              </button>
+            </div>
+            <strong style={{ fontSize: 18, fontVariantNumeric: "tabular-nums" }} className={kind === "income" ? "num-income" : ""}>
+              {kind === "income" ? "+" : "-"}¥{formatYuan(totalCents)}
+            </strong>
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label>{kind === "income" ? "收入名称" : "活动 / 支出名称"}</label>
+              <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label>日期</label>
+              <input className="input" type="date" value={occurredOn} onChange={(e) => setOccurredOn(e.target.value)} required />
+            </div>
+          </div>
+
+          <div className="field">
+            <label>分类</label>
+            <div className="row wrap" style={{ gap: 6 }}>
+              {categories.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`btn btn-sm ${category === c ? "btn-primary" : ""}`}
+                  onClick={() => setCategory(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {kind === "income" && studentCount > 0 && (
+            <div className="row wrap" style={{ gap: 6 }}>
+              <span className="muted">按 {studentCount} 人速算：</span>
+              {[50, 100, 200].map((v) => (
+                <button key={v} type="button" className="btn btn-sm" onClick={() => fillPerStudent(v)}>
+                  {studentCount}×{v}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="stack" style={{ gap: 10 }}>
+            <div className="row-between">
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)" }}>明细项（支持直接填金额或算式）</span>
+              <button type="button" className="btn btn-sm" onClick={addItem}>+ 添加明细</button>
+            </div>
+
+            {items.map((it, idx) => {
+              const ev = evaluated[idx];
+              return (
+                <div key={it.key} className="item-box">
+                  <div className="grid-2">
+                    <div className="field">
+                      <label>{items.length > 1 ? `明细 ${idx + 1} 名称` : "明细名称（可留空同上）"}</label>
+                      <input
+                        className="input"
+                        value={it.title}
+                        onChange={(e) => updateItem(it.key, { title: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>金额 / 算式</label>
+                      <input
+                        className="input"
+                        value={it.expr}
+                        onChange={(e) => updateItem(it.key, { expr: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {it.expr.trim() && (
+                    <div className="row-between" style={{ fontSize: 12 }}>
+                      <span className="muted">小计</span>
+                      {ev.error ? (
+                        <span className="num-danger">{ev.error}</span>
+                      ) : (
+                        <strong>¥{formatYuan(ev.cents ?? 0)}</strong>
+                      )}
+                    </div>
+                  )}
+
+                  {kind === "expense" && (
+                    <div className="row wrap" style={{ justifyContent: "space-between" }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, minWidth: 140 }}
+                        placeholder="垫付人（班费直付留空）"
+                        value={it.payer}
+                        onChange={(e) => updateItem(it.key, { payer: e.target.value })}
+                      />
+                      {it.payer.trim() && (
+                        <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={it.reimbursed}
+                            onChange={(e) => updateItem(it.key, { reimbursed: e.target.checked })}
+                          />
+                          已报销
+                        </label>
+                      )}
+                      {items.length > 1 && (
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => removeItem(it.key)}>
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {kind === "income" && items.length > 1 && (
+                    <div className="row" style={{ justifyContent: "flex-end" }}>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => removeItem(it.key)}>
+                        删除
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="field">
+            <label>备注</label>
+            <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+
+          <div className="field">
+            <label>小票 / 凭证图片</label>
+            <div className="row wrap">
+              <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+                + 选择图片
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const list = Array.from(e.target.files ?? []);
+                    if (list.length > 0) setPendingFiles((prev) => [...prev, ...list]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {pendingFiles.map((f, idx) => (
+                <span key={idx} className="chip">
+                  {f.name}
+                  <button
+                    type="button"
+                    style={{ border: 0, background: "transparent", cursor: "pointer", color: "inherit", padding: 0 }}
+                    onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            {existingAttachments.length > 0 && (
+              <div className="thumbs">
+                {existingAttachments.map((att) => (
+                  <div key={att.id} style={{ position: "relative" }}>
+                    <img className="thumb" src={attachmentUrl(att.id)} alt={att.filename} />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExistingAtt(att.id)}
+                      style={{
+                        position: "absolute",
+                        top: -6,
+                        right: -6,
+                        width: 20,
+                        height: 20,
+                        borderRadius: "50%",
+                        border: 0,
+                        background: "var(--danger)",
+                        color: "#fff",
+                        fontSize: 12,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="row" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+            <button type="button" className="btn" onClick={onClose}>取消</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

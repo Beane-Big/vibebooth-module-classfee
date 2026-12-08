@@ -1,0 +1,10 @@
+.git
+dist
+.data
+node_modules
+frontend/node_modules
+frontend/dist
+backend/data
+*.db
+*.db-shm
+*.db-wal
