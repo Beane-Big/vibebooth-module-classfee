@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AuditLogList } from "../components/AuditLogList";
+import { EntryDetailModal } from "../components/EntryDetailModal";
 import { Lightbox } from "../components/Lightbox";
 import { formatClassTermName, formatItemCalc, formatTermLabel, formatYuan } from "../format";
-import type { PublicShareData } from "../types";
+import type { Entry, PublicShareData } from "../types";
 import { extractShareToken, fetchPublicShare, publicAttachmentUrl, unlockPublicShare } from "./api";
 
 export function ShareApp() {
@@ -16,6 +17,7 @@ export function ShareApp() {
   const [viewTab, setViewTab] = useState<"entries" | "logs">("entries");
   const [kindFilter, setKindFilter] = useState<"all" | "expense" | "income">("all");
   const [descOrder, setDescOrder] = useState(true);
+  const [viewingEntry, setViewingEntry] = useState<Entry | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   const load = useCallback(
@@ -198,7 +200,12 @@ export function ShareApp() {
                       <div className="card empty-state">暂无记录</div>
                     ) : (
                       entries.map((entry) => (
-                        <article key={entry.id} className="card entry-card">
+                        <article
+                          key={entry.id}
+                          className="card entry-card"
+                          style={{ cursor: "pointer" }}
+                          onClick={() => setViewingEntry(entry)}
+                        >
                           <div className="entry-head">
                             <div>
                               <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
@@ -212,7 +219,7 @@ export function ShareApp() {
                             </div>
                           </div>
 
-                          {(entry.items.length > 1 || entry.items.some((it) => formatItemCalc(it) || it.payer)) && (
+                          {entry.items.length > 0 && (
                             <div className="entry-items">
                               {entry.items.map((it) => {
                                 const calc = formatItemCalc(it);
@@ -235,7 +242,7 @@ export function ShareApp() {
                           {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
 
                           {data.showAttachments && entry.attachments.length > 0 && (
-                            <div className="thumbs">
+                            <div className="thumbs" onClick={(e) => e.stopPropagation()}>
                               {entry.attachments.map((att) => (
                                 <img
                                   key={att.id}
@@ -313,6 +320,17 @@ export function ShareApp() {
           </div>
         )}
       </main>
+
+      {viewingEntry && data && (
+        <EntryDetailModal
+          entry={viewingEntry}
+          canEdit={false}
+          showAttachments={data.showAttachments}
+          attachmentUrlOf={(id) => publicAttachmentUrl(token, id)}
+          onPreviewImage={(src) => setLightboxSrc(src)}
+          onClose={() => setViewingEntry(null)}
+        />
+      )}
 
       <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
     </div>

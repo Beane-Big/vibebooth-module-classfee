@@ -1,12 +1,13 @@
-export type TabId = "timeline" | "stats" | "share";
+export type TabId = "timeline" | "stats" | "share" | "settings";
 
 interface Props {
   tab: TabId;
+  canEdit: boolean;
   pendingCount: number;
   onChange: (t: TabId) => void;
 }
 
-export function Nav({ tab, pendingCount, onChange }: Props) {
+export function Nav({ tab, canEdit, pendingCount, onChange }: Props) {
   return (
     <div className="nav-wrap">
       <nav className="nav" aria-label="主导航">
@@ -17,8 +18,13 @@ export function Nav({ tab, pendingCount, onChange }: Props) {
           报销与统计
           {pendingCount > 0 && <span className="chip chip-warn" style={{ padding: "1px 6px", fontSize: 11 }}>{pendingCount}</span>}
         </button>
-        <button type="button" className={`nav-btn ${tab === "share" ? "active" : ""}`} onClick={() => onChange("share")}>
-          公示与设置
+        {canEdit && (
+          <button type="button" className={`nav-btn ${tab === "share" ? "active" : ""}`} onClick={() => onChange("share")}>
+            分享
+          </button>
+        )}
+        <button type="button" className={`nav-btn ${tab === "settings" ? "active" : ""}`} onClick={() => onChange("settings")}>
+          设置
         </button>
       </nav>
     </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AddMembersModal } from "./components/AddMembersModal";
 import { AuditLogList } from "./components/AuditLogList";
 import { ClassModal } from "./components/ClassModal";
+import { EntryDetailModal } from "./components/EntryDetailModal";
 import { EntryModal } from "./components/EntryModal";
 import { Lightbox } from "./components/Lightbox";
 import { Nav, type TabId } from "./components/Nav";
@@ -80,6 +81,7 @@ export function App() {
     requiredFirst?: boolean;
   } | null>(null);
   const [entryModal, setEntryModal] = useState<{ kind: "income" | "expense"; editing?: Entry | null } | null>(null);
+  const [viewingEntry, setViewingEntry] = useState<Entry | null>(null);
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -179,6 +181,12 @@ export function App() {
   const myRole = activeClass?.myRole ?? "member";
   const isOwner = myRole === "owner";
   const canEdit = myRole === "owner" || myRole === "admin";
+
+  useEffect(() => {
+    if (!canEdit && tab === "share") {
+      setTab("timeline");
+    }
+  }, [canEdit, tab]);
 
   // 9月1日后（新学年）或农历正月十五后（新学期）提醒
   const newTermPrompt = useMemo(() => {
@@ -436,7 +444,7 @@ export function App() {
       <div className="backdrop" />
       {toast && <div className="toast">{toast}</div>}
 
-      {classes.length > 0 && <Nav tab={tab} pendingCount={pendingReimburseCount} onChange={setTab} />}
+      {classes.length > 0 && <Nav tab={tab} canEdit={canEdit} pendingCount={pendingReimburseCount} onChange={setTab} />}
 
       <main className="content">
         {error && (
@@ -627,9 +635,6 @@ export function App() {
                               </button>
                             </>
                           )}
-                          <button type="button" className="btn" onClick={handleCopyWechat}>
-                            复制群账单
-                          </button>
                           <button type="button" className="btn" onClick={() => setShowAuditLogs(true)}>
                             操作记录 ({detail.auditLogs.length})
                           </button>
@@ -659,7 +664,12 @@ export function App() {
                         <div className="card empty-state">暂无记录</div>
                       ) : (
                         displayedEntries.map((entry) => (
-                          <article key={entry.id} className="card entry-card">
+                          <article
+                            key={entry.id}
+                            className="card entry-card"
+                            style={{ cursor: "pointer" }}
+                            onClick={() => setViewingEntry(entry)}
+                          >
                             <div className="entry-head">
                               <div>
                                 <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
@@ -673,7 +683,7 @@ export function App() {
                               </div>
                             </div>
 
-                            {(entry.items.length > 1 || entry.items.some((it) => formatItemCalc(it) || it.payer)) && (
+                            {entry.items.length > 0 && (
                               <div className="entry-items">
                                 {entry.items.map((it) => {
                                   const calc = formatItemCalc(it);
@@ -700,7 +710,7 @@ export function App() {
                             {entry.note && <div className="muted" style={{ marginTop: 8 }}>{entry.note}</div>}
 
                             {entry.attachments.length > 0 && (
-                              <div className="thumbs">
+                              <div className="thumbs" onClick={(e) => e.stopPropagation()}>
                                 {entry.attachments.map((att) => (
                                   <img
                                     key={att.id}
@@ -717,7 +727,7 @@ export function App() {
                             <div className="entry-footer">
                               <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
                               {canEdit && (
-                                <div className="row" style={{ gap: 6 }}>
+                                <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
                                   <button
                                     type="button"
                                     className="btn btn-sm"
@@ -824,81 +834,98 @@ export function App() {
                 </>
               )}
 
-              {tab === "share" && (
+              {/* 分享 Tab（仅创建者/管理员可见） */}
+              {tab === "share" && canEdit && (
                 <>
-                  {/* Public Share (Class-level, Owner & Admin) */}
-                  {canEdit && (
-                    <section className="card stack">
-                      <h2 className="card-title" style={{ margin: 0 }}>微信群免登录公示</h2>
+                  <section className="card stack">
+                    <h2 className="card-title" style={{ margin: 0 }}>分享链接</h2>
 
-                      <div className="item-box">
-                        <div className="grid-2">
-                          <div className="field">
-                            <label>有效期</label>
-                            <select className="select" value={shareDays} onChange={(e) => setShareDays(Number(e.target.value))}>
-                              <option value={7}>7 天</option>
-                              <option value={30}>30 天</option>
-                              <option value={90}>90 天</option>
-                              <option value={0}>长期有效</option>
-                            </select>
-                          </div>
-                          <div className="field">
-                            <label>提取码（可留空）</label>
-                            <input
-                              className="input"
-                              maxLength={12}
-                              value={shareCode}
-                              onChange={(e) => setShareCode(e.target.value)}
-                            />
-                          </div>
+                    <div className="item-box">
+                      <div className="grid-2">
+                        <div className="field">
+                          <label>有效期</label>
+                          <select className="select" value={shareDays} onChange={(e) => setShareDays(Number(e.target.value))}>
+                            <option value={7}>7 天</option>
+                            <option value={30}>30 天</option>
+                            <option value={90}>90 天</option>
+                            <option value={0}>长期有效</option>
+                          </select>
                         </div>
-                        <div className="row-between wrap" style={{ marginTop: 4 }}>
-                          <label className="row" style={{ fontSize: 13, cursor: "pointer" }}>
-                            <input
-                              type="checkbox"
-                              checked={shareShowAtt}
-                              onChange={(e) => setShareShowAtt(e.target.checked)}
-                            />
-                            允许查看小票凭证
-                          </label>
-                          <button type="button" className="btn btn-primary btn-sm" disabled={creatingShare} onClick={handleCreateShare}>
-                            {creatingShare ? "生成中…" : "生成公示链接"}
-                          </button>
+                        <div className="field">
+                          <label>提取码（可留空）</label>
+                          <input
+                            className="input"
+                            maxLength={12}
+                            value={shareCode}
+                            onChange={(e) => setShareCode(e.target.value)}
+                          />
                         </div>
                       </div>
+                      <div className="row-between wrap" style={{ marginTop: 4 }}>
+                        <label className="row" style={{ fontSize: 13, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={shareShowAtt}
+                            onChange={(e) => setShareShowAtt(e.target.checked)}
+                          />
+                          允许查看小票凭证
+                        </label>
+                        <button type="button" className="btn btn-primary btn-sm" disabled={creatingShare} onClick={handleCreateShare}>
+                          {creatingShare ? "生成中…" : "生成分享链接"}
+                        </button>
+                      </div>
+                    </div>
 
-                      {shares.length === 0 ? (
-                        <div className="muted" style={{ textAlign: "center", padding: "10px 0" }}>暂无生效中的公示链接</div>
-                      ) : (
-                        shares.map((sh) => (
-                          <div key={sh.id} className="item-box">
-                            <div className="row-between wrap">
-                              <div className="row wrap" style={{ gap: 6 }}>
-                                <span className="chip chip-accent">已浏览 {sh.viewCount} 次</span>
-                                {sh.code && <span className="chip chip-warn">提取码 {sh.code}</span>}
-                                <span className="chip">
-                                  {sh.expiresAt ? `至 ${sh.expiresAt.slice(0, 10)}` : "长期有效"}
-                                </span>
-                                {!sh.showAttachments && <span className="chip">隐藏凭证</span>}
-                              </div>
-                              <div className="row" style={{ gap: 6 }}>
-                                <button type="button" className="btn btn-sm btn-primary" onClick={() => copyShareText(sh)}>
-                                  复制链接
-                                </button>
-                                <a className="btn btn-sm" href={shareUrl(sh.token)} target="_blank" rel="noreferrer">
-                                  预览
-                                </a>
-                                <button type="button" className="btn btn-sm btn-danger" onClick={() => handleRevokeShare(sh.id)}>
-                                  撤销
-                                </button>
-                              </div>
+                    {shares.length === 0 ? (
+                      <div className="muted" style={{ textAlign: "center", padding: "10px 0" }}>暂无生效中的分享链接</div>
+                    ) : (
+                      shares.map((sh) => (
+                        <div key={sh.id} className="item-box">
+                          <div className="row-between wrap">
+                            <div className="row wrap" style={{ gap: 6 }}>
+                              <span className="chip chip-accent">已浏览 {sh.viewCount} 次</span>
+                              {sh.code && <span className="chip chip-warn">提取码 {sh.code}</span>}
+                              <span className="chip">
+                                {sh.expiresAt ? `至 ${sh.expiresAt.slice(0, 10)}` : "长期有效"}
+                              </span>
+                              {!sh.showAttachments && <span className="chip">隐藏凭证</span>}
+                            </div>
+                            <div className="row" style={{ gap: 6 }}>
+                              <button type="button" className="btn btn-sm btn-primary" onClick={() => copyShareText(sh)}>
+                                复制链接
+                              </button>
+                              <a className="btn btn-sm" href={shareUrl(sh.token)} target="_blank" rel="noreferrer">
+                                预览
+                              </a>
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => handleRevokeShare(sh.id)}>
+                                撤销
+                              </button>
                             </div>
                           </div>
-                        ))
-                      )}
+                        </div>
+                      ))
+                    )}
+                  </section>
+
+                  {activeTerm && (
+                    <section className="card stack">
+                      <h2 className="card-title" style={{ margin: 0 }}>导出与文本账单</h2>
+                      <div className="row wrap">
+                        <button type="button" className="btn" onClick={handleCopyWechat}>
+                          复制微信群文本账单
+                        </button>
+                        <a className="btn" href={exportCsvUrl(activeTerm.id)}>
+                          导出 CSV（Excel）
+                        </a>
+                      </div>
                     </section>
                   )}
+                </>
+              )}
 
+              {/* 设置 Tab */}
+              {tab === "settings" && (
+                <>
                   {/* Class Members */}
                   <section className="card stack">
                     <div className="row-between">
@@ -1020,21 +1047,6 @@ export function App() {
                     </section>
                   )}
 
-                  {/* Export */}
-                  {activeTerm && (
-                    <section className="card stack">
-                      <h2 className="card-title" style={{ margin: 0 }}>导出与文本账单</h2>
-                      <div className="row wrap">
-                        <button type="button" className="btn" onClick={handleCopyWechat}>
-                          复制微信群文本账单
-                        </button>
-                        <a className="btn" href={exportCsvUrl(activeTerm.id)}>
-                          导出 CSV（Excel）
-                        </a>
-                      </div>
-                    </section>
-                  )}
-
                   {/* Class & Term Management */}
                   <section className="card stack">
                     <h2 className="card-title" style={{ margin: 0 }}>班级与学期管理</h2>
@@ -1070,6 +1082,21 @@ export function App() {
           )
         )}
       </main>
+
+      {viewingEntry && (
+        <EntryDetailModal
+          entry={viewingEntry}
+          canEdit={canEdit}
+          attachmentUrlOf={attachmentUrl}
+          onPreviewImage={(src) => setLightboxSrc(src)}
+          onEdit={() => {
+            const target = viewingEntry;
+            setViewingEntry(null);
+            setEntryModal({ kind: target.kind, editing: target });
+          }}
+          onClose={() => setViewingEntry(null)}
+        />
+      )}
 
       {classModal && (
         <ClassModal

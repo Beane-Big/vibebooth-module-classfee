@@ -273,10 +273,7 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
           )}
 
           <div className="stack" style={{ gap: 10 }}>
-            <div className="row-between">
-              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)" }}>明细项</span>
-              <button type="button" className="btn btn-sm" onClick={addItem}>+ 添加明细</button>
-            </div>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)" }}>明细项</span>
 
             {items.map((it, idx) => {
               const subCents = itemTotals[idx];
@@ -363,6 +360,10 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
                 </div>
               );
             })}
+
+            <button type="button" className="btn" style={{ width: "100%", borderRadius: 14 }} onClick={addItem}>
+              + 添加明细
+            </button>
           </div>
 
           <div className="field">
