@@ -5,8 +5,9 @@ export function extractShareToken(): string {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
-export async function fetchPublicShare(token: string): Promise<PublicShareData> {
-  const res = await fetch(`/api/classfee/s/${encodeURIComponent(token)}`, {
+export async function fetchPublicShare(token: string, termId?: string): Promise<PublicShareData> {
+  const q = termId ? `?termId=${encodeURIComponent(termId)}` : "";
+  const res = await fetch(`/api/classfee/s/${encodeURIComponent(token)}${q}`, {
     credentials: "same-origin",
   });
   const data = await res.json().catch(() => ({}));

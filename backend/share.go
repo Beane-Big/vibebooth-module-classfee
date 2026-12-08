@@ -52,10 +52,10 @@ func (app *App) withShare(requireUnlocked bool, h func(http.ResponseWriter, *htt
 }
 
 func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh *ShareLink) {
-	ledger, err := app.store.GetLedger(r.Context(), sh.LedgerID)
+	cls, err := app.store.GetClass(r.Context(), sh.ClassID)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
-			writeError(w, http.StatusNotFound, "账本不存在")
+			writeError(w, http.StatusNotFound, "班级不存在")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "读取失败")
@@ -63,14 +63,10 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 	}
 
 	out := map[string]any{
-		"name":            ledger.Name,
-		"grade":           ledger.Grade,
-		"semester":        ledger.Semester,
-		"term":            ledger.Term,
-		"fullName":        ledger.FullName(),
-		"studentCount":    ledger.StudentCount,
-		"note":            ledger.Note,
-		"ownerName":       ledger.OwnerName,
+		"className":       cls.Name,
+		"studentCount":    cls.StudentCount,
+		"note":            cls.Note,
+		"ownerName":       cls.OwnerName,
 		"expiresAt":       sh.ExpiresAt,
 		"needCode":        sh.Code != "",
 		"unlocked":        app.isShareUnlocked(r, sh),
@@ -78,18 +74,46 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 	}
 
 	if app.isShareUnlocked(r, sh) {
-		detail, err := app.store.GetLedgerDetail(r.Context(), sh.LedgerID, "", sh.ShowAttachments)
+		terms, err := app.store.ListTermsWithSummary(r.Context(), sh.ClassID)
 		if err != nil {
-			slog.Error("读取公示明细失败", "err", err)
+			slog.Error("读取学期列表失败", "err", err)
 			writeError(w, http.StatusInternalServerError, "读取失败")
 			return
 		}
-		out["summary"] = detail.Summary
-		out["entries"] = detail.Entries
-		out["categories"] = detail.Categories
-		out["auditLogs"] = detail.AuditLogs
-		out["updatedAt"] = detail.Ledger.UpdatedAt
-		_ = app.store.IncrementShareView(r.Context(), sh.ID)
+		out["terms"] = terms
+
+		reqTermID := r.URL.Query().Get("termId")
+		var pickedTerm *Term
+		if reqTermID != "" {
+			for i := range terms {
+				if terms[i].ID == reqTermID {
+					pickedTerm = &terms[i].Term
+					break
+				}
+			}
+		}
+		if pickedTerm == nil && len(terms) > 0 {
+			// 默认展示当前（最新）学期
+			pickedTerm = &terms[0].Term
+		}
+
+		if pickedTerm != nil {
+			detail, err := app.store.GetTermDetail(r.Context(), pickedTerm.ID, "", sh.ShowAttachments)
+			if err != nil {
+				slog.Error("读取公示明细失败", "err", err)
+				writeError(w, http.StatusInternalServerError, "读取失败")
+				return
+			}
+			out["activeTerm"] = detail.Term
+			out["summary"] = detail.Summary
+			out["entries"] = detail.Entries
+			out["categories"] = detail.Categories
+			out["auditLogs"] = detail.AuditLogs
+			out["updatedAt"] = detail.Term.UpdatedAt
+		}
+		if reqTermID == "" {
+			_ = app.store.IncrementShareView(r.Context(), sh.ID)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, out)
@@ -146,7 +170,7 @@ func (app *App) handlePublicShareAttachment(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "读取失败")
 		return
 	}
-	if att.LedgerID != sh.LedgerID {
+	if att.ClassID != sh.ClassID {
 		writeError(w, http.StatusNotFound, "凭证不存在")
 		return
 	}

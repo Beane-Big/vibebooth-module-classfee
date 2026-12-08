@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { formatYuan, parseQuantity, parseYuanToCents, todayISO } from "../format";
 import { attachmentUrl, createEntry, deleteAttachment, updateCategories, updateEntry, uploadAttachment } from "../platform";
-import type { Attachment, Entry, Ledger } from "../types";
+import type { Attachment, ClassInfo, Entry } from "../types";
 
 interface DraftItem {
   key: string;
@@ -14,25 +14,26 @@ interface DraftItem {
 }
 
 interface Props {
-  ledger: Ledger;
+  classInfo: ClassInfo;
+  termId: string;
   initialKind: "income" | "expense";
   editing?: Entry | null;
   onClose: () => void;
   onSaved: () => void;
-  onCategoriesUpdated: (ledger: Ledger) => void;
+  onCategoriesUpdated: (cls: ClassInfo) => void;
 }
 
 function makeKey() {
   return Math.random().toString(36).slice(2, 10);
 }
 
-export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onCategoriesUpdated }: Props) {
+export function EntryModal({ classInfo, termId, initialKind, editing, onClose, onSaved, onCategoriesUpdated }: Props) {
   const [kind, setKind] = useState<"income" | "expense">(editing?.kind ?? initialKind);
-  const [expenseCats, setExpenseCats] = useState<string[]>(ledger.expenseCategories);
-  const [incomeCats, setIncomeCats] = useState<string[]>(ledger.incomeCategories);
+  const [expenseCats, setExpenseCats] = useState<string[]>(classInfo.expenseCategories);
+  const [incomeCats, setIncomeCats] = useState<string[]>(classInfo.incomeCategories);
   const [title, setTitle] = useState(editing?.title ?? "");
   const [category, setCategory] = useState(
-    editing?.category ?? (initialKind === "income" ? ledger.incomeCategories[0] ?? "" : ledger.expenseCategories[0] ?? ""),
+    editing?.category ?? (initialKind === "income" ? classInfo.incomeCategories[0] ?? "" : classInfo.expenseCategories[0] ?? ""),
   );
   const [addingCat, setAddingCat] = useState(false);
   const [newCatName, setNewCatName] = useState("");
@@ -82,10 +83,10 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
   }
 
   function fillPerStudent(perStudent: number) {
-    if (!ledger.studentCount || ledger.studentCount <= 0) return;
+    if (!classInfo.studentCount || classInfo.studentCount <= 0) return;
     setItems((prev) => {
       const next = [...prev];
-      next[0] = { ...next[0], quantity: String(ledger.studentCount), unitPrice: String(perStudent) };
+      next[0] = { ...next[0], quantity: String(classInfo.studentCount), unitPrice: String(perStudent) };
       return next;
     });
   }
@@ -96,7 +97,7 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
     const nextExp = kind === "expense" && !expenseCats.includes(trimmed) ? [...expenseCats, trimmed] : expenseCats;
     const nextInc = kind === "income" && !incomeCats.includes(trimmed) ? [...incomeCats, trimmed] : incomeCats;
     try {
-      const updated = await updateCategories(ledger.id, {
+      const updated = await updateCategories(classInfo.id, {
         expenseCategories: nextExp,
         incomeCategories: nextInc,
       });
@@ -175,7 +176,7 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
         note: note.trim(),
         items: builtItems,
       };
-      const saved = editing ? await updateEntry(editing.id, payload) : await createEntry(ledger.id, payload);
+      const saved = editing ? await updateEntry(editing.id, payload) : await createEntry(termId, payload);
       for (const f of pendingFiles) {
         await uploadAttachment(saved.id, f);
       }
@@ -260,12 +261,12 @@ export function EntryModal({ ledger, initialKind, editing, onClose, onSaved, onC
             </div>
           </div>
 
-          {kind === "income" && ledger.studentCount > 0 && (
+          {kind === "income" && classInfo.studentCount > 0 && (
             <div className="row wrap" style={{ gap: 6 }}>
-              <span className="muted">按 {ledger.studentCount} 人：</span>
+              <span className="muted">按 {classInfo.studentCount} 人：</span>
               {[50, 100, 200].map((v) => (
                 <button key={v} type="button" className="btn btn-sm" onClick={() => fillPerStudent(v)}>
-                  {ledger.studentCount} × {v}元
+                  {classInfo.studentCount} × {v}元
                 </button>
               ))}
             </div>

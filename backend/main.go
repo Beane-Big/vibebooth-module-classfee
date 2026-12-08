@@ -93,29 +93,42 @@ func (app *App) routes(authMW func(http.Handler) http.Handler) http.Handler {
 	priv := http.NewServeMux()
 	priv.HandleFunc("GET /api/classfee/me", app.handleMe)
 	priv.HandleFunc("GET /api/classfee/contacts", app.handleContacts)
-	priv.HandleFunc("GET /api/classfee/ledgers", app.handleListLedgers)
-	priv.HandleFunc("POST /api/classfee/ledgers", app.handleCreateLedger)
-	priv.HandleFunc("PATCH /api/classfee/ledgers/{id}", app.handleUpdateLedger)
-	priv.HandleFunc("PUT /api/classfee/ledgers/{id}/categories", app.handleUpdateCategories)
-	priv.HandleFunc("DELETE /api/classfee/ledgers/{id}", app.handleDeleteLedger)
-	priv.HandleFunc("GET /api/classfee/ledgers/{id}/detail", app.handleLedgerDetail)
-	priv.HandleFunc("GET /api/classfee/ledgers/{id}/members", app.handleListMembers)
-	priv.HandleFunc("POST /api/classfee/ledgers/{id}/members", app.handleAddMember)
-	priv.HandleFunc("PATCH /api/classfee/ledgers/{id}/members/{userId}", app.handleSetMemberRole)
-	priv.HandleFunc("DELETE /api/classfee/ledgers/{id}/members/{userId}", app.handleRemoveMember)
-	priv.HandleFunc("POST /api/classfee/ledgers/{id}/leave", app.handleLeaveLedger)
-	priv.HandleFunc("POST /api/classfee/ledgers/{id}/entries", app.handleCreateEntry)
+
+	// 班级管理
+	priv.HandleFunc("GET /api/classfee/classes", app.handleListClasses)
+	priv.HandleFunc("POST /api/classfee/classes", app.handleCreateClass)
+	priv.HandleFunc("PATCH /api/classfee/classes/{id}", app.handleUpdateClass)
+	priv.HandleFunc("PUT /api/classfee/classes/{id}/categories", app.handleUpdateCategories)
+	priv.HandleFunc("DELETE /api/classfee/classes/{id}", app.handleDeleteClass)
+
+	// 班级成员
+	priv.HandleFunc("GET /api/classfee/classes/{id}/members", app.handleListMembers)
+	priv.HandleFunc("POST /api/classfee/classes/{id}/members", app.handleAddMembers)
+	priv.HandleFunc("PATCH /api/classfee/classes/{id}/members/{userId}", app.handleSetMemberRole)
+	priv.HandleFunc("DELETE /api/classfee/classes/{id}/members/{userId}", app.handleRemoveMember)
+	priv.HandleFunc("POST /api/classfee/classes/{id}/leave", app.handleLeaveClass)
+
+	// 班级公示分享
+	priv.HandleFunc("GET /api/classfee/classes/{id}/shares", app.handleListShares)
+	priv.HandleFunc("POST /api/classfee/classes/{id}/shares", app.handleCreateShare)
+	priv.HandleFunc("DELETE /api/classfee/shares/{id}", app.handleRevokeShare)
+
+	// 学期（年级+学期）管理
+	priv.HandleFunc("POST /api/classfee/classes/{id}/terms", app.handleCreateTerm)
+	priv.HandleFunc("PATCH /api/classfee/terms/{id}", app.handleUpdateTerm)
+	priv.HandleFunc("DELETE /api/classfee/terms/{id}", app.handleDeleteTerm)
+	priv.HandleFunc("GET /api/classfee/terms/{id}/detail", app.handleTermDetail)
+	priv.HandleFunc("GET /api/classfee/terms/{id}/export.csv", app.handleExportCSV)
+
+	// 账单明细、报销、凭证
+	priv.HandleFunc("POST /api/classfee/terms/{id}/entries", app.handleCreateEntry)
 	priv.HandleFunc("PUT /api/classfee/entries/{id}", app.handleUpdateEntry)
 	priv.HandleFunc("DELETE /api/classfee/entries/{id}", app.handleDeleteEntry)
 	priv.HandleFunc("POST /api/classfee/items/{id}/reimburse", app.handleSetItemReimbursed)
-	priv.HandleFunc("POST /api/classfee/ledgers/{id}/reimburse-payer", app.handleReimbursePayer)
+	priv.HandleFunc("POST /api/classfee/terms/{id}/reimburse-payer", app.handleReimbursePayer)
 	priv.HandleFunc("POST /api/classfee/entries/{id}/attachments", app.handleUploadAttachment)
 	priv.HandleFunc("GET /api/classfee/attachments/{id}", app.handleGetAttachment)
 	priv.HandleFunc("DELETE /api/classfee/attachments/{id}", app.handleDeleteAttachment)
-	priv.HandleFunc("GET /api/classfee/ledgers/{id}/shares", app.handleListShares)
-	priv.HandleFunc("POST /api/classfee/ledgers/{id}/shares", app.handleCreateShare)
-	priv.HandleFunc("DELETE /api/classfee/shares/{id}", app.handleRevokeShare)
-	priv.HandleFunc("GET /api/classfee/ledgers/{id}/export.csv", app.handleExportCSV)
 
 	mux.Handle("/api/classfee/", authMW(priv))
 	return mux
@@ -136,7 +149,7 @@ func handleStoreErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "记录不存在")
 	case errors.Is(err, errForbidden):
-		writeError(w, http.StatusForbidden, "无权操作此班级账本")
+		writeError(w, http.StatusForbidden, "无权操作此班级")
 	default:
 		slog.Error("数据库操作失败", "err", err)
 		writeError(w, http.StatusInternalServerError, "服务器内部错误")
@@ -168,70 +181,24 @@ func (app *App) handleContacts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (app *App) handleListLedgers(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleListClasses(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	list, err := app.store.ListLedgers(r.Context(), u.ID)
+	list, err := app.store.ListClasses(r.Context(), u.ID)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ledgers": list})
+	writeJSON(w, http.StatusOK, map[string]any{"classes": list})
 }
 
-func (app *App) handleCreateLedger(w http.ResponseWriter, r *http.Request) {
-	u := auth.UserFrom(r.Context())
-	var in struct {
-		Name              string `json:"name"`
-		Grade             string `json:"grade"`
-		Semester          string `json:"semester"`
-		Term              string `json:"term"`
-		StudentCount      int    `json:"studentCount"`
-		Note              string `json:"note"`
-		CarryFromLedgerID string `json:"carryFromLedgerId"`
-		CarryTitle        string `json:"carryTitle"`
-		CarryBalanceCents *int64 `json:"carryBalanceCents"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "请求格式不正确")
-		return
-	}
-	if strings.TrimSpace(in.Name) == "" {
-		writeError(w, http.StatusBadRequest, "请填写班级名称")
-		return
-	}
-	if in.StudentCount < 0 {
-		in.StudentCount = 0
-	}
-	l, err := app.store.CreateLedger(r.Context(), CreateLedgerInput{
-		OwnerID:           u.ID,
-		OwnerName:         u.Name,
-		Name:              in.Name,
-		Grade:             in.Grade,
-		Semester:          in.Semester,
-		Term:              in.Term,
-		StudentCount:      in.StudentCount,
-		Note:              in.Note,
-		CarryFromLedgerID: in.CarryFromLedgerID,
-		CarryTitle:        in.CarryTitle,
-		CarryBalanceCents: in.CarryBalanceCents,
-	})
-	if err != nil {
-		handleStoreErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, l)
-}
-
-func (app *App) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleCreateClass(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
 		Name         string `json:"name"`
-		Grade        string `json:"grade"`
-		Semester     string `json:"semester"`
 		StudentCount int    `json:"studentCount"`
 		Note         string `json:"note"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
@@ -242,12 +209,38 @@ func (app *App) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
 	if in.StudentCount < 0 {
 		in.StudentCount = 0
 	}
-	l, err := app.store.UpdateLedger(r.Context(), r.PathValue("id"), u.ID, in.Name, in.Grade, in.Semester, in.StudentCount, in.Note)
+	c, err := app.store.CreateClass(r.Context(), u.ID, u.Name, in.Name, in.StudentCount, in.Note)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (app *App) handleUpdateClass(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	var in struct {
+		Name         string `json:"name"`
+		StudentCount int    `json:"studentCount"`
+		Note         string `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		writeError(w, http.StatusBadRequest, "请填写班级名称")
+		return
+	}
+	if in.StudentCount < 0 {
+		in.StudentCount = 0
+	}
+	c, err := app.store.UpdateClass(r.Context(), r.PathValue("id"), u.ID, in.Name, in.StudentCount, in.Note)
+	if err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (app *App) handleUpdateCategories(w http.ResponseWriter, r *http.Request) {
@@ -260,32 +253,102 @@ func (app *App) handleUpdateCategories(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	l, err := app.store.UpdateCategories(r.Context(), r.PathValue("id"), u.ID, in.ExpenseCategories, in.IncomeCategories)
+	c, err := app.store.UpdateCategories(r.Context(), r.PathValue("id"), u.ID, in.ExpenseCategories, in.IncomeCategories)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	writeJSON(w, http.StatusOK, c)
 }
 
-func (app *App) handleDeleteLedger(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleDeleteClass(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	if err := app.store.DeleteLedger(r.Context(), r.PathValue("id"), u.ID); err != nil {
+	if err := app.store.DeleteClass(r.Context(), r.PathValue("id"), u.ID); err != nil {
 		handleStoreErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (app *App) handleLedgerDetail(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleCreateTerm(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	id := r.PathValue("id")
-	role, err := app.store.MemberRole(r.Context(), id, u.ID)
+	var in struct {
+		Grade             string `json:"grade"`
+		Semester          string `json:"semester"`
+		CarryFromTermID   string `json:"carryFromTermId"`
+		CarryTitle        string `json:"carryTitle"`
+		CarryBalanceCents *int64 `json:"carryBalanceCents"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	t, err := app.store.CreateTerm(r.Context(), CreateTermInput{
+		ClassID:           r.PathValue("id"),
+		ActorID:           u.ID,
+		ActorName:         u.Name,
+		Grade:             in.Grade,
+		Semester:          in.Semester,
+		CarryFromTermID:   in.CarryFromTermID,
+		CarryTitle:        in.CarryTitle,
+		CarryBalanceCents: in.CarryBalanceCents,
+	})
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (app *App) handleUpdateTerm(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	var in struct {
+		Grade    string `json:"grade"`
+		Semester string `json:"semester"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	t, err := app.store.UpdateTerm(r.Context(), r.PathValue("id"), u.ID, in.Grade, in.Semester)
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
+			handleStoreErr(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (app *App) handleDeleteTerm(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	if err := app.store.DeleteTerm(r.Context(), r.PathValue("id"), u.ID); err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (app *App) handleTermDetail(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	termID := r.PathValue("id")
+	t, err := app.store.GetTerm(r.Context(), termID)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	detail, err := app.store.GetLedgerDetail(r.Context(), id, role, true)
+	role, err := app.store.MemberRole(r.Context(), t.ClassID, u.ID)
+	if err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	detail, err := app.store.GetTermDetail(r.Context(), termID, role, true)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
@@ -321,7 +384,7 @@ func (app *App) handleListMembers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"members": members})
 }
 
-func (app *App) handleAddMember(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleAddMembers(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	var in struct {
 		UserID      string           `json:"userId"`
@@ -380,9 +443,9 @@ func (app *App) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (app *App) handleLeaveLedger(w http.ResponseWriter, r *http.Request) {
+func (app *App) handleLeaveClass(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	if err := app.store.LeaveLedger(r.Context(), r.PathValue("id"), u.ID); err != nil {
+	if err := app.store.LeaveClass(r.Context(), r.PathValue("id"), u.ID); err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			handleStoreErr(w, err)
 			return
@@ -525,7 +588,7 @@ func (app *App) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		handleStoreErr(w, err)
 		return
 	}
-	if _, err := app.store.MemberRole(r.Context(), att.LedgerID, u.ID); err != nil {
+	if _, err := app.store.MemberRole(r.Context(), att.ClassID, u.ID); err != nil {
 		handleStoreErr(w, err)
 		return
 	}
@@ -604,13 +667,18 @@ func formatQty(q float64) string {
 
 func (app *App) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	id := r.PathValue("id")
-	role, err := app.store.MemberRole(r.Context(), id, u.ID)
+	termID := r.PathValue("id")
+	t, err := app.store.GetTerm(r.Context(), termID)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
 	}
-	detail, err := app.store.GetLedgerDetail(r.Context(), id, role, false)
+	role, err := app.store.MemberRole(r.Context(), t.ClassID, u.ID)
+	if err != nil {
+		handleStoreErr(w, err)
+		return
+	}
+	detail, err := app.store.GetTermDetail(r.Context(), termID, role, false)
 	if err != nil {
 		handleStoreErr(w, err)
 		return
@@ -665,7 +733,7 @@ func (app *App) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	cw.Flush()
 
-	filename := strings.ReplaceAll(detail.Ledger.FullName(), "\"", "") + "-班费明细.csv"
+	filename := strings.ReplaceAll(detail.Class.Name+detail.Term.Label(), "\"", "") + "-班费明细.csv"
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	_, _ = w.Write(buf.Bytes())

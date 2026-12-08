@@ -11,8 +11,8 @@ export interface ContactUser {
   photo?: string;
 }
 
-export interface LedgerMember {
-  ledgerId: string;
+export interface ClassMember {
+  classId: string;
   userId: string;
   role: MemberRole;
   displayName: string;
@@ -20,19 +20,26 @@ export interface LedgerMember {
   joinedAt: string;
 }
 
-export interface Ledger {
+export interface ClassInfo {
   id: string;
   ownerId: string;
   ownerName: string;
   name: string;
-  grade: string;
-  semester: string;
-  term: string;
   studentCount: number;
   note: string;
   expenseCategories: string[];
   incomeCategories: string[];
   myRole?: MemberRole;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Term {
+  id: string;
+  classId: string;
+  grade: string;
+  semester: string;
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -45,8 +52,12 @@ export interface LedgerSummary {
   entryCount: number;
 }
 
-export interface LedgerWithSummary extends Ledger {
+export interface TermWithSummary extends Term {
   summary: LedgerSummary;
+}
+
+export interface ClassWithTerms extends ClassInfo {
+  terms: TermWithSummary[];
 }
 
 export interface EntryItem {
@@ -67,7 +78,8 @@ export interface EntryItem {
 export interface Attachment {
   id: string;
   entryId: string;
-  ledgerId: string;
+  termId: string;
+  classId: string;
   filename: string;
   contentType: string;
   sizeBytes: number;
@@ -76,7 +88,8 @@ export interface Attachment {
 
 export interface Entry {
   id: string;
-  ledgerId: string;
+  termId: string;
+  classId: string;
   kind: "income" | "expense";
   title: string;
   category: string;
@@ -121,7 +134,8 @@ export interface CategoryStat {
 
 export interface AuditLog {
   id: string;
-  ledgerId: string;
+  termId: string;
+  classId: string;
   actorId: string;
   actorName: string;
   action: "create_entry" | "update_entry" | "delete_entry" | "reimburse" | string;
@@ -131,8 +145,9 @@ export interface AuditLog {
   createdAt: string;
 }
 
-export interface LedgerDetail {
-  ledger: Ledger;
+export interface TermDetail {
+  class: ClassInfo;
+  term: Term;
   summary: LedgerSummary;
   entries: Entry[];
   reimbursements: PayerReimbursement[];
@@ -142,7 +157,7 @@ export interface LedgerDetail {
 
 export interface ShareLink {
   id: string;
-  ledgerId: string;
+  classId: string;
   token: string;
   code: string;
   expiresAt: string;
@@ -153,11 +168,7 @@ export interface ShareLink {
 }
 
 export interface PublicShareData {
-  name: string;
-  grade: string;
-  semester: string;
-  term: string;
-  fullName: string;
+  className: string;
   studentCount: number;
   note: string;
   ownerName: string;
@@ -166,6 +177,8 @@ export interface PublicShareData {
   unlocked: boolean;
   showAttachments: boolean;
   updatedAt?: string;
+  terms?: TermWithSummary[];
+  activeTerm?: Term;
   summary?: LedgerSummary;
   entries?: Entry[];
   categories?: CategoryStat[];

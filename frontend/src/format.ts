@@ -1,4 +1,4 @@
-import type { EntryItem, Ledger, LedgerDetail } from "./types";
+import type { EntryItem, Term, TermDetail } from "./types";
 
 export const GRADE_OPTIONS = [
   "一年级",
@@ -20,14 +20,12 @@ export const SEMESTER_OPTIONS = ["上学期", "下学期", "全学年"];
 export const EXPENSE_CATEGORIES = ["活动演出", "学习用品", "班级物资", "节日礼品", "餐饮零食", "其他"];
 export const INCOME_CATEGORIES = ["班费收取", "学科余额", "上期结转", "退款返现", "其他"];
 
-export function formatClassFullName(l: Pick<Ledger, "grade" | "semester" | "term" | "name">): string {
-  if (l.grade || l.semester) {
-    return `${l.grade || ""}${l.semester || ""}${l.name || ""}`;
-  }
-  if (l.term) {
-    return `${l.term}${l.name || ""}`;
-  }
-  return l.name || "";
+export function formatTermLabel(t: Pick<Term, "grade" | "semester">): string {
+  return `${t.grade || ""}${t.semester || ""}`;
+}
+
+export function formatClassTermName(className: string, grade: string, semester: string): string {
+  return `${className || ""}${grade || ""}${semester || ""}`;
 }
 
 export function todayISO(): string {
@@ -91,9 +89,9 @@ export function parseQuantity(raw: string): number | null {
   return n;
 }
 
-export function formatWechatReport(detail: LedgerDetail): string {
-  const { ledger, summary, entries } = detail;
-  const header = `${formatClassFullName(ledger)} 班费明细`;
+export function formatWechatReport(detail: TermDetail): string {
+  const { class: cls, term, summary, entries } = detail;
+  const header = `${formatClassTermName(cls.name, term.grade, term.semester)} 班费明细`;
   const lines: string[] = [
     `【${header}】`,
     `总收入：${formatYuanPlain(summary.totalIncomeCents)}元 | 总支出：${formatYuanPlain(summary.totalExpenseCents)}元`,

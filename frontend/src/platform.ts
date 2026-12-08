@@ -1,14 +1,15 @@
 import type {
   Attachment,
+  ClassInfo,
+  ClassMember,
+  ClassWithTerms,
   ContactUser,
   Entry,
-  Ledger,
-  LedgerDetail,
-  LedgerMember,
-  LedgerWithSummary,
   MeInfo,
   MemberRole,
   ShareLink,
+  Term,
+  TermDetail,
 } from "./types";
 
 const API_BASE = "/api/classfee";
@@ -54,85 +55,114 @@ export function fetchContacts(): Promise<{ contacts: ContactUser[]; degraded: bo
   return apiFetch<{ contacts: ContactUser[]; degraded: boolean }>("/contacts");
 }
 
-export function listLedgers(): Promise<{ ledgers: LedgerWithSummary[] }> {
-  return apiFetch<{ ledgers: LedgerWithSummary[] }>("/ledgers");
+// --- Classes ---
+
+export function listClasses(): Promise<{ classes: ClassWithTerms[] }> {
+  return apiFetch<{ classes: ClassWithTerms[] }>("/classes");
 }
 
-export function createLedger(payload: {
-  name: string;
-  grade?: string;
-  semester?: string;
-  studentCount?: number;
-  note?: string;
-  carryFromLedgerId?: string;
-  carryTitle?: string;
-  carryBalanceCents?: number;
-}): Promise<Ledger> {
-  return apiFetch<Ledger>("/ledgers", {
+export function createClass(payload: { name: string; studentCount?: number; note?: string }): Promise<ClassInfo> {
+  return apiFetch<ClassInfo>("/classes", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export function updateLedger(
-  id: string,
-  payload: { name: string; grade: string; semester: string; studentCount: number; note: string },
-): Promise<Ledger> {
-  return apiFetch<Ledger>(`/ledgers/${encodeURIComponent(id)}`, {
+export function updateClass(id: string, payload: { name: string; studentCount: number; note: string }): Promise<ClassInfo> {
+  return apiFetch<ClassInfo>(`/classes/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
 }
 
 export function updateCategories(
-  id: string,
+  classId: string,
   payload: { expenseCategories: string[]; incomeCategories: string[] },
-): Promise<Ledger> {
-  return apiFetch<Ledger>(`/ledgers/${encodeURIComponent(id)}/categories`, {
+): Promise<ClassInfo> {
+  return apiFetch<ClassInfo>(`/classes/${encodeURIComponent(classId)}/categories`, {
     method: "PUT",
     body: JSON.stringify(payload),
   });
 }
 
-export function deleteLedger(id: string): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(id)}`, {
+export function deleteClass(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/classes/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }
 
-export function getLedgerDetail(id: string): Promise<LedgerDetail> {
-  return apiFetch<LedgerDetail>(`/ledgers/${encodeURIComponent(id)}/detail`);
+// --- Class Members ---
+
+export function listMembers(classId: string): Promise<{ members: ClassMember[] }> {
+  return apiFetch<{ members: ClassMember[] }>(`/classes/${encodeURIComponent(classId)}/members`);
 }
 
-export function listMembers(ledgerId: string): Promise<{ members: LedgerMember[] }> {
-  return apiFetch<{ members: LedgerMember[] }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`);
-}
-
-export function addMembers(ledgerId: string, members: { userId: string; displayName: string }[]): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members`, {
+export function addMembers(classId: string, members: { userId: string; displayName: string }[]): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/classes/${encodeURIComponent(classId)}/members`, {
     method: "POST",
     body: JSON.stringify({ members }),
   });
 }
 
-export function setMemberRole(ledgerId: string, userId: string, role: Exclude<MemberRole, "owner">): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`, {
+export function setMemberRole(classId: string, userId: string, role: Exclude<MemberRole, "owner">): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(userId)}`, {
     method: "PATCH",
     body: JSON.stringify({ role }),
   });
 }
 
-export function removeMember(ledgerId: string, userId: string): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`, {
+export function removeMember(classId: string, userId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(userId)}`, {
     method: "DELETE",
   });
 }
 
-export function leaveLedger(ledgerId: string): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/leave`, {
+export function leaveClass(classId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/classes/${encodeURIComponent(classId)}/leave`, {
     method: "POST",
   });
 }
+
+// --- Terms ---
+
+export function createTerm(
+  classId: string,
+  payload: {
+    grade: string;
+    semester: string;
+    carryFromTermId?: string;
+    carryTitle?: string;
+    carryBalanceCents?: number;
+  },
+): Promise<Term> {
+  return apiFetch<Term>(`/classes/${encodeURIComponent(classId)}/terms`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTerm(termId: string, payload: { grade: string; semester: string }): Promise<Term> {
+  return apiFetch<Term>(`/terms/${encodeURIComponent(termId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTerm(termId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/terms/${encodeURIComponent(termId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function getTermDetail(termId: string): Promise<TermDetail> {
+  return apiFetch<TermDetail>(`/terms/${encodeURIComponent(termId)}/detail`);
+}
+
+export function exportCsvUrl(termId: string): string {
+  return `${API_BASE}/terms/${encodeURIComponent(termId)}/export.csv`;
+}
+
+// --- Entries, Reimbursements & Attachments ---
 
 export interface UpsertEntryPayload {
   kind: "income" | "expense";
@@ -152,8 +182,8 @@ export interface UpsertEntryPayload {
   }[];
 }
 
-export function createEntry(ledgerId: string, payload: UpsertEntryPayload): Promise<Entry> {
-  return apiFetch<Entry>(`/ledgers/${encodeURIComponent(ledgerId)}/entries`, {
+export function createEntry(termId: string, payload: UpsertEntryPayload): Promise<Entry> {
+  return apiFetch<Entry>(`/terms/${encodeURIComponent(termId)}/entries`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -179,8 +209,8 @@ export function setItemReimbursed(itemId: string, reimbursed: boolean): Promise<
   });
 }
 
-export function reimbursePayer(ledgerId: string, payer: string, reimbursed: boolean): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/ledgers/${encodeURIComponent(ledgerId)}/reimburse-payer`, {
+export function reimbursePayer(termId: string, payer: string, reimbursed: boolean): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/terms/${encodeURIComponent(termId)}/reimburse-payer`, {
     method: "POST",
     body: JSON.stringify({ payer, reimbursed }),
   });
@@ -205,15 +235,17 @@ export function attachmentUrl(id: string): string {
   return `${API_BASE}/attachments/${encodeURIComponent(id)}`;
 }
 
-export function listShares(ledgerId: string): Promise<{ shares: ShareLink[] }> {
-  return apiFetch<{ shares: ShareLink[] }>(`/ledgers/${encodeURIComponent(ledgerId)}/shares`);
+// --- Class-level Shares ---
+
+export function listShares(classId: string): Promise<{ shares: ShareLink[] }> {
+  return apiFetch<{ shares: ShareLink[] }>(`/classes/${encodeURIComponent(classId)}/shares`);
 }
 
 export function createShare(
-  ledgerId: string,
+  classId: string,
   payload: { code?: string; expireDays?: number; showAttachments?: boolean },
 ): Promise<ShareLink> {
-  return apiFetch<ShareLink>(`/ledgers/${encodeURIComponent(ledgerId)}/shares`, {
+  return apiFetch<ShareLink>(`/classes/${encodeURIComponent(classId)}/shares`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -223,8 +255,4 @@ export function revokeShare(shareId: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/shares/${encodeURIComponent(shareId)}`, {
     method: "DELETE",
   });
-}
-
-export function exportCsvUrl(ledgerId: string): string {
-  return `${API_BASE}/ledgers/${encodeURIComponent(ledgerId)}/export.csv`;
 }

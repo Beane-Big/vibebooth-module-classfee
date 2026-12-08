@@ -39,14 +39,11 @@ func canEditRole(role string) bool {
 	return role == RoleOwner || role == RoleAdmin
 }
 
-type Ledger struct {
+type ClassInfo struct {
 	ID                string   `json:"id"`
 	OwnerID           string   `json:"ownerId"`
 	OwnerName         string   `json:"ownerName"`
 	Name              string   `json:"name"`
-	Grade             string   `json:"grade"`
-	Semester          string   `json:"semester"`
-	Term              string   `json:"term"`
 	StudentCount      int      `json:"studentCount"`
 	Note              string   `json:"note"`
 	ExpenseCategories []string `json:"expenseCategories"`
@@ -56,23 +53,18 @@ type Ledger struct {
 	UpdatedAt         string   `json:"updatedAt"`
 }
 
-func (l Ledger) FullName() string {
-	if l.Grade != "" || l.Semester != "" {
-		return l.Grade + l.Semester + l.Name
-	}
-	if l.Term != "" {
-		return l.Term + l.Name
-	}
-	return l.Name
+type Term struct {
+	ID        string `json:"id"`
+	ClassID   string `json:"classId"`
+	Grade     string `json:"grade"`
+	Semester  string `json:"semester"`
+	SortOrder int    `json:"sortOrder"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
-type LedgerMember struct {
-	LedgerID    string `json:"ledgerId"`
-	UserID      string `json:"userId"`
-	Role        string `json:"role"`
-	DisplayName string `json:"displayName"`
-	Photo       string `json:"photo,omitempty"`
-	JoinedAt    string `json:"joinedAt"`
+func (t Term) Label() string {
+	return t.Grade + t.Semester
 }
 
 type LedgerSummary struct {
@@ -83,9 +75,23 @@ type LedgerSummary struct {
 	EntryCount            int   `json:"entryCount"`
 }
 
-type LedgerWithSummary struct {
-	Ledger
+type TermWithSummary struct {
+	Term
 	Summary LedgerSummary `json:"summary"`
+}
+
+type ClassWithTerms struct {
+	ClassInfo
+	Terms []TermWithSummary `json:"terms"`
+}
+
+type ClassMember struct {
+	ClassID     string `json:"classId"`
+	UserID      string `json:"userId"`
+	Role        string `json:"role"`
+	DisplayName string `json:"displayName"`
+	Photo       string `json:"photo,omitempty"`
+	JoinedAt    string `json:"joinedAt"`
 }
 
 type EntryItem struct {
@@ -106,7 +112,8 @@ type EntryItem struct {
 type Attachment struct {
 	ID          string `json:"id"`
 	EntryID     string `json:"entryId"`
-	LedgerID    string `json:"ledgerId"`
+	TermID      string `json:"termId"`
+	ClassID     string `json:"classId"`
 	Filename    string `json:"filename"`
 	ContentType string `json:"contentType"`
 	SizeBytes   int64  `json:"sizeBytes"`
@@ -116,7 +123,8 @@ type Attachment struct {
 
 type Entry struct {
 	ID                  string       `json:"id"`
-	LedgerID            string       `json:"ledgerId"`
+	TermID              string       `json:"termId"`
+	ClassID             string       `json:"classId"`
 	Kind                string       `json:"kind"` // "income" | "expense"
 	Title               string       `json:"title"`
 	Category            string       `json:"category"`
@@ -133,7 +141,8 @@ type Entry struct {
 
 type AuditLog struct {
 	ID         string `json:"id"`
-	LedgerID   string `json:"ledgerId"`
+	TermID     string `json:"termId"`
+	ClassID    string `json:"classId"`
 	ActorID    string `json:"actorId"`
 	ActorName  string `json:"actorName"`
 	Action     string `json:"action"` // create_entry | update_entry | delete_entry | reimburse
@@ -171,8 +180,9 @@ type CategoryStat struct {
 	Count       int    `json:"count"`
 }
 
-type LedgerDetail struct {
-	Ledger         Ledger               `json:"ledger"`
+type TermDetail struct {
+	Class          ClassInfo            `json:"class"`
+	Term           Term                 `json:"term"`
 	Summary        LedgerSummary        `json:"summary"`
 	Entries        []Entry              `json:"entries"`
 	Reimbursements []PayerReimbursement `json:"reimbursements"`
@@ -182,7 +192,7 @@ type LedgerDetail struct {
 
 type ShareLink struct {
 	ID              string `json:"id"`
-	LedgerID        string `json:"ledgerId"`
+	ClassID         string `json:"classId"`
 	Token           string `json:"token"`
 	Code            string `json:"code"`
 	ExpiresAt       string `json:"expiresAt"`
@@ -239,14 +249,11 @@ func (s *Store) Close() error {
 
 func (s *Store) migrate() error {
 	schema := `
-CREATE TABLE IF NOT EXISTS ledgers (
+CREATE TABLE IF NOT EXISTS classes (
 	id TEXT PRIMARY KEY,
 	owner_id TEXT NOT NULL,
 	owner_name TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
-	grade TEXT NOT NULL DEFAULT '',
-	semester TEXT NOT NULL DEFAULT '',
-	term TEXT NOT NULL DEFAULT '',
 	student_count INTEGER NOT NULL DEFAULT 0,
 	note TEXT NOT NULL DEFAULT '',
 	expense_categories TEXT NOT NULL DEFAULT '',
@@ -254,21 +261,33 @@ CREATE TABLE IF NOT EXISTS ledgers (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_ledgers_owner ON ledgers(owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_classes_owner ON classes(owner_id, updated_at DESC);
 
-CREATE TABLE IF NOT EXISTS ledger_members (
-	ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS class_members (
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
 	user_id TEXT NOT NULL,
 	role TEXT NOT NULL CHECK(role IN ('owner', 'admin', 'member')),
 	display_name TEXT NOT NULL DEFAULT '',
 	joined_at TEXT NOT NULL,
-	PRIMARY KEY (ledger_id, user_id)
+	PRIMARY KEY (class_id, user_id)
 );
-CREATE INDEX IF NOT EXISTS idx_ledger_members_user ON ledger_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_class_members_user ON class_members(user_id);
 
-CREATE TABLE IF NOT EXISTS entries (
+CREATE TABLE IF NOT EXISTS terms (
 	id TEXT PRIMARY KEY,
-	ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+	grade TEXT NOT NULL,
+	semester TEXT NOT NULL,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_terms_class ON terms(class_id, sort_order DESC, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS term_entries (
+	id TEXT PRIMARY KEY,
+	term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
 	kind TEXT NOT NULL CHECK(kind IN ('income', 'expense')),
 	title TEXT NOT NULL,
 	category TEXT NOT NULL DEFAULT '',
@@ -278,11 +297,11 @@ CREATE TABLE IF NOT EXISTS entries (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_entries_ledger ON entries(ledger_id, occurred_on, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_term_entries_term ON term_entries(term_id, occurred_on, sort_order, created_at);
 
-CREATE TABLE IF NOT EXISTS entry_items (
+CREATE TABLE IF NOT EXISTS term_entry_items (
 	id TEXT PRIMARY KEY,
-	entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+	entry_id TEXT NOT NULL REFERENCES term_entries(id) ON DELETE CASCADE,
 	title TEXT NOT NULL,
 	quantity REAL NOT NULL DEFAULT 1,
 	unit_price_cents INTEGER NOT NULL DEFAULT 0,
@@ -294,24 +313,26 @@ CREATE TABLE IF NOT EXISTS entry_items (
 	note TEXT NOT NULL DEFAULT '',
 	sort_order INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_entry_items_entry ON entry_items(entry_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_term_entry_items_entry ON term_entry_items(entry_id, sort_order);
 
-CREATE TABLE IF NOT EXISTS attachments (
+CREATE TABLE IF NOT EXISTS term_attachments (
 	id TEXT PRIMARY KEY,
-	entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-	ledger_id TEXT NOT NULL,
+	entry_id TEXT NOT NULL REFERENCES term_entries(id) ON DELETE CASCADE,
+	term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
 	filename TEXT NOT NULL,
 	content_type TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	storage_name TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments(entry_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_attachments_ledger ON attachments(ledger_id);
+CREATE INDEX IF NOT EXISTS idx_term_attachments_entry ON term_attachments(entry_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_term_attachments_term ON term_attachments(term_id);
+CREATE INDEX IF NOT EXISTS idx_term_attachments_class ON term_attachments(class_id);
 
-CREATE TABLE IF NOT EXISTS shares (
+CREATE TABLE IF NOT EXISTS class_shares (
 	id TEXT PRIMARY KEY,
-	ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
 	token TEXT NOT NULL UNIQUE,
 	code TEXT NOT NULL DEFAULT '',
 	expires_at TEXT NOT NULL DEFAULT '',
@@ -320,11 +341,12 @@ CREATE TABLE IF NOT EXISTS shares (
 	view_count INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_shares_ledger ON shares(ledger_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_class_shares_class ON class_shares(class_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS audit_logs (
+CREATE TABLE IF NOT EXISTS term_audit_logs (
 	id TEXT PRIMARY KEY,
-	ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+	term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+	class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
 	actor_id TEXT NOT NULL,
 	actor_name TEXT NOT NULL DEFAULT '',
 	action TEXT NOT NULL,
@@ -333,29 +355,73 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	summary TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_audit_logs_ledger ON audit_logs(ledger_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_term_audit_logs_term ON term_audit_logs(term_id, created_at DESC);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
+	return s.migrateFromLegacyLedgers()
+}
 
-	alters := []string{
-		`ALTER TABLE ledgers ADD COLUMN grade TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE ledgers ADD COLUMN semester TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE ledgers ADD COLUMN expense_categories TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE ledgers ADD COLUMN income_categories TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE entry_items ADD COLUMN quantity REAL NOT NULL DEFAULT 1`,
-		`ALTER TABLE entry_items ADD COLUMN unit_price_cents INTEGER NOT NULL DEFAULT 0`,
+// migrateFromLegacyLedgers 将 v0.1~v0.3 的 ledgers 表平滑迁移到新的 classes -> terms 结构。
+func (s *Store) migrateFromLegacyLedgers() error {
+	var hasLegacy int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ledgers'`).Scan(&hasLegacy); err != nil || hasLegacy == 0 {
+		return nil
 	}
-	for _, stmt := range alters {
-		_, _ = s.db.Exec(stmt)
+	var classCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM classes`).Scan(&classCount); err != nil || classCount > 0 {
+		return nil
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 
-	_, err := s.db.Exec(`
-		INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
-		SELECT id, owner_id, 'owner', owner_name, created_at FROM ledgers
+	_, err = tx.Exec(`
+		INSERT OR IGNORE INTO classes (id, owner_id, owner_name, name, student_count, note, expense_categories, income_categories, created_at, updated_at)
+		SELECT id, owner_id, owner_name, name, student_count, note, expense_categories, income_categories, created_at, updated_at FROM ledgers
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO class_members (class_id, user_id, role, display_name, joined_at)
+		SELECT ledger_id, user_id, role, display_name, joined_at FROM ledger_members
+	`)
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO class_members (class_id, user_id, role, display_name, joined_at)
+		SELECT id, owner_id, 'owner', owner_name, created_at FROM classes
+	`)
+	_, err = tx.Exec(`
+		INSERT OR IGNORE INTO terms (id, class_id, grade, semester, sort_order, created_at, updated_at)
+		SELECT id, id, CASE WHEN grade != '' THEN grade ELSE '一年级' END, CASE WHEN semester != '' THEN semester ELSE '上学期' END, 0, created_at, updated_at FROM ledgers
+	`)
+	if err != nil {
+		return err
+	}
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO term_entries (id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
+		SELECT id, ledger_id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at FROM entries
+	`)
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO term_entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
+		SELECT id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order FROM entry_items
+	`)
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO term_attachments (id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at)
+		SELECT id, entry_id, ledger_id, ledger_id, filename, content_type, size_bytes, storage_name, created_at FROM attachments
+	`)
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO class_shares (id, class_id, token, code, expires_at, revoked, show_attachments, view_count, created_at)
+		SELECT id, ledger_id, token, code, expires_at, revoked, show_attachments, view_count, created_at FROM shares
+	`)
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO term_audit_logs (id, term_id, class_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at)
+		SELECT id, ledger_id, ledger_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at FROM audit_logs
+	`)
+	return tx.Commit()
 }
 
 func nowISO() string {
@@ -403,40 +469,27 @@ func encodeCategories(list []string, fallback []string) string {
 	return string(b)
 }
 
-func scanLedger(scanner interface{ Scan(dest ...any) error }, l *Ledger) error {
-	var expRaw, incRaw string
-	if err := scanner.Scan(
-		&l.ID, &l.OwnerID, &l.OwnerName, &l.Name, &l.Grade, &l.Semester, &l.Term,
-		&l.StudentCount, &l.Note, &expRaw, &incRaw, &l.CreatedAt, &l.UpdatedAt,
-	); err != nil {
-		return err
-	}
-	l.ExpenseCategories = parseCategories(expRaw, defaultExpenseCategories)
-	l.IncomeCategories = parseCategories(incRaw, defaultIncomeCategories)
-	return nil
-}
-
 type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func insertAuditLog(ctx context.Context, ex sqlExecer, ledgerID, actorID, actorName, action, entryID, entryTitle, summary, createdAt string) error {
+func insertAuditLog(ctx context.Context, ex sqlExecer, termID, classID, actorID, actorName, action, entryID, entryTitle, summary, createdAt string) error {
 	if strings.TrimSpace(actorName) == "" {
 		actorName = actorID
 	}
 	_, err := ex.ExecContext(ctx, `
-		INSERT INTO audit_logs (id, ledger_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, uuid.NewString(), ledgerID, actorID, actorName, action, entryID, entryTitle, summary, createdAt)
+		INSERT INTO term_audit_logs (id, term_id, class_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, uuid.NewString(), termID, classID, actorID, actorName, action, entryID, entryTitle, summary, createdAt)
 	return err
 }
 
-func (s *Store) MemberRole(ctx context.Context, ledgerID, userID string) (string, error) {
+func (s *Store) MemberRole(ctx context.Context, classID, userID string) (string, error) {
 	var role string
-	err := s.db.QueryRowContext(ctx, `SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID).Scan(&role)
+	err := s.db.QueryRowContext(ctx, `SELECT role FROM class_members WHERE class_id = ? AND user_id = ?`, classID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		var exists int
-		if e2 := s.db.QueryRowContext(ctx, `SELECT 1 FROM ledgers WHERE id = ?`, ledgerID).Scan(&exists); errors.Is(e2, sql.ErrNoRows) {
+		if e2 := s.db.QueryRowContext(ctx, `SELECT 1 FROM classes WHERE id = ?`, classID).Scan(&exists); errors.Is(e2, sql.ErrNoRows) {
 			return "", errNotFound
 		}
 		return "", errForbidden
@@ -444,42 +497,90 @@ func (s *Store) MemberRole(ctx context.Context, ledgerID, userID string) (string
 	return role, err
 }
 
-func (s *Store) ListLedgers(ctx context.Context, userID string) ([]LedgerWithSummary, error) {
+func (s *Store) GetClass(ctx context.Context, classID string) (*ClassInfo, error) {
+	var c ClassInfo
+	var expRaw, incRaw string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, owner_id, owner_name, name, student_count, note, expense_categories, income_categories, created_at, updated_at
+		FROM classes WHERE id = ?
+	`, classID).Scan(&c.ID, &c.OwnerID, &c.OwnerName, &c.Name, &c.StudentCount, &c.Note, &expRaw, &incRaw, &c.CreatedAt, &c.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.ExpenseCategories = parseCategories(expRaw, defaultExpenseCategories)
+	c.IncomeCategories = parseCategories(incRaw, defaultIncomeCategories)
+	return &c, nil
+}
+
+func (s *Store) ListClasses(ctx context.Context, userID string) ([]ClassWithTerms, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT l.id, l.owner_id, l.owner_name, l.name, l.grade, l.semester, l.term,
-		       l.student_count, l.note, l.expense_categories, l.income_categories, l.created_at, l.updated_at,
-		       m.role
-		FROM ledgers l
-		JOIN ledger_members m ON m.ledger_id = l.id
+		SELECT c.id, c.owner_id, c.owner_name, c.name, c.student_count, c.note,
+		       c.expense_categories, c.income_categories, c.created_at, c.updated_at, m.role
+		FROM classes c
+		JOIN class_members m ON m.class_id = c.id
 		WHERE m.user_id = ?
-		ORDER BY l.updated_at DESC, l.created_at DESC
+		ORDER BY c.updated_at DESC, c.created_at DESC
 	`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := []LedgerWithSummary{}
+	out := []ClassWithTerms{}
 	for rows.Next() {
-		var l Ledger
+		var c ClassInfo
 		var expRaw, incRaw, role string
 		if err := rows.Scan(
-			&l.ID, &l.OwnerID, &l.OwnerName, &l.Name, &l.Grade, &l.Semester, &l.Term,
-			&l.StudentCount, &l.Note, &expRaw, &incRaw, &l.CreatedAt, &l.UpdatedAt, &role,
+			&c.ID, &c.OwnerID, &c.OwnerName, &c.Name, &c.StudentCount, &c.Note,
+			&expRaw, &incRaw, &c.CreatedAt, &c.UpdatedAt, &role,
 		); err != nil {
 			return nil, err
 		}
-		l.ExpenseCategories = parseCategories(expRaw, defaultExpenseCategories)
-		l.IncomeCategories = parseCategories(incRaw, defaultIncomeCategories)
-		l.MyRole = role
-		out = append(out, LedgerWithSummary{Ledger: l})
+		c.ExpenseCategories = parseCategories(expRaw, defaultExpenseCategories)
+		c.IncomeCategories = parseCategories(incRaw, defaultIncomeCategories)
+		c.MyRole = role
+		out = append(out, ClassWithTerms{ClassInfo: c, Terms: []TermWithSummary{}})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
 	for i := range out {
-		sum, err := s.ledgerSummary(ctx, out[i].ID)
+		terms, err := s.ListTermsWithSummary(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Terms = terms
+	}
+	return out, nil
+}
+
+func (s *Store) ListTermsWithSummary(ctx context.Context, classID string) ([]TermWithSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, class_id, grade, semester, sort_order, created_at, updated_at
+		FROM terms WHERE class_id = ?
+		ORDER BY sort_order DESC, created_at DESC
+	`, classID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TermWithSummary{}
+	for rows.Next() {
+		var t Term
+		if err := rows.Scan(&t.ID, &t.ClassID, &t.Grade, &t.Semester, &t.SortOrder, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, TermWithSummary{Term: t})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		sum, err := s.termSummary(ctx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -488,17 +589,17 @@ func (s *Store) ListLedgers(ctx context.Context, userID string) ([]LedgerWithSum
 	return out, nil
 }
 
-func (s *Store) ledgerSummary(ctx context.Context, ledgerID string) (LedgerSummary, error) {
+func (s *Store) termSummary(ctx context.Context, termID string) (LedgerSummary, error) {
 	var sum LedgerSummary
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries WHERE ledger_id = ?`, ledgerID).Scan(&sum.EntryCount); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM term_entries WHERE term_id = ?`, termID).Scan(&sum.EntryCount); err != nil {
 		return sum, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT e.kind, i.amount_cents, i.payer, i.reimbursed
-		FROM entry_items i
-		JOIN entries e ON e.id = i.entry_id
-		WHERE e.ledger_id = ?
-	`, ledgerID)
+		FROM term_entry_items i
+		JOIN term_entries e ON e.id = i.entry_id
+		WHERE e.term_id = ?
+	`, termID)
 	if err != nil {
 		return sum, err
 	}
@@ -523,90 +624,21 @@ func (s *Store) ledgerSummary(ctx context.Context, ledgerID string) (LedgerSumma
 	return sum, rows.Err()
 }
 
-type CreateLedgerInput struct {
-	OwnerID           string
-	OwnerName         string
-	Name              string
-	Grade             string
-	Semester          string
-	Term              string
-	StudentCount      int
-	Note              string
-	CarryFromLedgerID string
-	CarryTitle        string
-	CarryBalanceCents *int64
-}
-
-func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger, error) {
+func (s *Store) CreateClass(ctx context.Context, ownerID, ownerName, name string, studentCount int, note string) (*ClassInfo, error) {
 	now := nowISO()
-	grade := strings.TrimSpace(in.Grade)
-	semester := strings.TrimSpace(in.Semester)
-	term := strings.TrimSpace(in.Term)
-	if term == "" && (grade != "" || semester != "") {
-		term = grade + semester
-	}
-
-	expCats := defaultExpenseCategories
-	incCats := defaultIncomeCategories
-
-	var carryCents int64
-	var carryTitle string
-	var srcMembers []LedgerMember
-	if in.CarryFromLedgerID != "" {
-		role, err := s.MemberRole(ctx, in.CarryFromLedgerID, in.OwnerID)
-		if err != nil {
-			return nil, err
-		}
-		if !canEditRole(role) {
-			return nil, errForbidden
-		}
-		src, err := s.GetLedger(ctx, in.CarryFromLedgerID)
-		if err != nil {
-			return nil, err
-		}
-		expCats = src.ExpenseCategories
-		incCats = src.IncomeCategories
-		srcMembers, _ = s.ListMembers(ctx, src.ID)
-
-		if in.CarryBalanceCents != nil {
-			carryCents = *in.CarryBalanceCents
-		} else {
-			sum, err := s.ledgerSummary(ctx, src.ID)
-			if err != nil {
-				return nil, err
-			}
-			if sum.BalanceCents > 0 {
-				carryCents = sum.BalanceCents
-			}
-		}
-
-		carryTitle = strings.TrimSpace(in.CarryTitle)
-		if carryTitle == "" {
-			if grade != "" && src.Grade != "" && grade != src.Grade {
-				carryTitle = "上学年结余"
-			} else {
-				carryTitle = "上学期结余"
-			}
-		}
-	}
-
-	l := &Ledger{
+	c := &ClassInfo{
 		ID:                uuid.NewString(),
-		OwnerID:           in.OwnerID,
-		OwnerName:         in.OwnerName,
-		Name:              strings.TrimSpace(in.Name),
-		Grade:             grade,
-		Semester:          semester,
-		Term:              term,
-		StudentCount:      in.StudentCount,
-		Note:              strings.TrimSpace(in.Note),
-		ExpenseCategories: expCats,
-		IncomeCategories:  incCats,
+		OwnerID:           ownerID,
+		OwnerName:         ownerName,
+		Name:              strings.TrimSpace(name),
+		StudentCount:      studentCount,
+		Note:              strings.TrimSpace(note),
+		ExpenseCategories: defaultExpenseCategories,
+		IncomeCategories:  defaultIncomeCategories,
 		MyRole:            RoleOwner,
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -614,153 +646,263 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput) (*Ledger
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO ledgers (id, owner_id, owner_name, name, grade, semester, term, student_count, note, expense_categories, income_categories, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, l.ID, l.OwnerID, l.OwnerName, l.Name, l.Grade, l.Semester, l.Term, l.StudentCount, l.Note,
-		encodeCategories(expCats, defaultExpenseCategories),
-		encodeCategories(incCats, defaultIncomeCategories),
-		l.CreatedAt, l.UpdatedAt)
+		INSERT INTO classes (id, owner_id, owner_name, name, student_count, note, expense_categories, income_categories, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, c.ID, c.OwnerID, c.OwnerName, c.Name, c.StudentCount, c.Note,
+		encodeCategories(defaultExpenseCategories, defaultExpenseCategories),
+		encodeCategories(defaultIncomeCategories, defaultIncomeCategories),
+		c.CreatedAt, c.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
-
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
+		INSERT INTO class_members (class_id, user_id, role, display_name, joined_at)
 		VALUES (?, ?, 'owner', ?, ?)
-	`, l.ID, l.OwnerID, l.OwnerName, now)
+	`, c.ID, c.OwnerID, c.OwnerName, now)
 	if err != nil {
 		return nil, err
 	}
-
-	// 结转新学期时自动沿用原班级成员与管理员
-	for _, m := range srcMembers {
-		if m.UserID == l.OwnerID {
-			continue
-		}
-		mRole := m.Role
-		if mRole == RoleOwner {
-			mRole = RoleAdmin
-		}
-		_, _ = tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
-			VALUES (?, ?, ?, ?, ?)
-		`, l.ID, m.UserID, mRole, m.DisplayName, now)
-	}
-
-	if carryCents > 0 {
-		today := time.Now().Format("2006-01-02")
-		eid := uuid.NewString()
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO entries (id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
-			VALUES (?, ?, 'income', ?, '上期结转', ?, 0, '', ?, ?)
-		`, eid, l.ID, carryTitle, today, now, now)
-		if err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
-			VALUES (?, ?, ?, 1, ?, '', ?, '', 0, '', '', 0)
-		`, uuid.NewString(), eid, carryTitle, carryCents, carryCents)
-		if err != nil {
-			return nil, err
-		}
-		_ = insertAuditLog(ctx, tx, l.ID, in.OwnerID, in.OwnerName, "create_entry", eid, carryTitle,
-			fmt.Sprintf("结转收入「%s」+¥%s", carryTitle, formatYuan(carryCents)), now)
-	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return l, nil
+	return c, nil
 }
 
-func (s *Store) GetLedger(ctx context.Context, id string) (*Ledger, error) {
-	var l Ledger
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, owner_id, owner_name, name, grade, semester, term, student_count, note, expense_categories, income_categories, created_at, updated_at
-		FROM ledgers WHERE id = ?
-	`, id)
-	err := scanLedger(row, &l)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &l, nil
-}
-
-func (s *Store) UpdateLedger(ctx context.Context, id, userID, name, grade, semester string, studentCount int, note string) (*Ledger, error) {
-	role, err := s.MemberRole(ctx, id, userID)
+func (s *Store) UpdateClass(ctx context.Context, classID, userID, name string, studentCount int, note string) (*ClassInfo, error) {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if role != RoleOwner {
 		return nil, errForbidden
 	}
-	l, err := s.GetLedger(ctx, id)
+	c, err := s.GetClass(ctx, classID)
 	if err != nil {
 		return nil, err
 	}
-	l.Name = strings.TrimSpace(name)
-	l.Grade = strings.TrimSpace(grade)
-	l.Semester = strings.TrimSpace(semester)
-	l.Term = l.Grade + l.Semester
-	l.StudentCount = studentCount
-	l.Note = strings.TrimSpace(note)
-	l.MyRole = role
-	l.UpdatedAt = nowISO()
+	c.Name = strings.TrimSpace(name)
+	c.StudentCount = studentCount
+	c.Note = strings.TrimSpace(note)
+	c.MyRole = role
+	c.UpdatedAt = nowISO()
 	_, err = s.db.ExecContext(ctx, `
-		UPDATE ledgers SET name = ?, grade = ?, semester = ?, term = ?, student_count = ?, note = ?, updated_at = ?
-		WHERE id = ?
-	`, l.Name, l.Grade, l.Semester, l.Term, l.StudentCount, l.Note, l.UpdatedAt, l.ID)
-	if err != nil {
-		return nil, err
-	}
-	return l, nil
+		UPDATE classes SET name = ?, student_count = ?, note = ?, updated_at = ? WHERE id = ?
+	`, c.Name, c.StudentCount, c.Note, c.UpdatedAt, c.ID)
+	return c, err
 }
 
-func (s *Store) UpdateCategories(ctx context.Context, id, userID string, expenseCats, incomeCats []string) (*Ledger, error) {
-	role, err := s.MemberRole(ctx, id, userID)
+func (s *Store) UpdateCategories(ctx context.Context, classID, userID string, expenseCats, incomeCats []string) (*ClassInfo, error) {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if !canEditRole(role) {
 		return nil, errForbidden
 	}
-	l, err := s.GetLedger(ctx, id)
+	c, err := s.GetClass(ctx, classID)
 	if err != nil {
 		return nil, err
 	}
 	expJSON := encodeCategories(expenseCats, defaultExpenseCategories)
 	incJSON := encodeCategories(incomeCats, defaultIncomeCategories)
-	l.ExpenseCategories = parseCategories(expJSON, defaultExpenseCategories)
-	l.IncomeCategories = parseCategories(incJSON, defaultIncomeCategories)
-	l.MyRole = role
-	l.UpdatedAt = nowISO()
+	c.ExpenseCategories = parseCategories(expJSON, defaultExpenseCategories)
+	c.IncomeCategories = parseCategories(incJSON, defaultIncomeCategories)
+	c.MyRole = role
+	c.UpdatedAt = nowISO()
 	_, err = s.db.ExecContext(ctx, `
-		UPDATE ledgers SET expense_categories = ?, income_categories = ?, updated_at = ?
-		WHERE id = ?
-	`, expJSON, incJSON, l.UpdatedAt, l.ID)
-	if err != nil {
-		return nil, err
-	}
-	return l, nil
+		UPDATE classes SET expense_categories = ?, income_categories = ?, updated_at = ? WHERE id = ?
+	`, expJSON, incJSON, c.UpdatedAt, c.ID)
+	return c, err
 }
 
-func (s *Store) DeleteLedger(ctx context.Context, id, userID string) error {
-	role, err := s.MemberRole(ctx, id, userID)
+func (s *Store) DeleteClass(ctx context.Context, classID, userID string) error {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return err
 	}
 	if role != RoleOwner {
 		return errForbidden
 	}
-	files, err := s.listStorageNamesByLedger(ctx, id)
+	files, err := s.listStorageNamesByClass(ctx, classID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM ledgers WHERE id = ?`, id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM classes WHERE id = ?`, classID); err != nil {
+		return err
+	}
+	for _, f := range files {
+		_ = os.Remove(filepath.Join(s.receiptDir, f))
+	}
+	return nil
+}
+
+// --- Terms ---
+
+type CreateTermInput struct {
+	ClassID           string
+	ActorID           string
+	ActorName         string
+	Grade             string
+	Semester          string
+	CarryFromTermID   string
+	CarryTitle        string
+	CarryBalanceCents *int64
+}
+
+func (s *Store) GetTerm(ctx context.Context, termID string) (*Term, error) {
+	var t Term
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, class_id, grade, semester, sort_order, created_at, updated_at
+		FROM terms WHERE id = ?
+	`, termID).Scan(&t.ID, &t.ClassID, &t.Grade, &t.Semester, &t.SortOrder, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (s *Store) CreateTerm(ctx context.Context, in CreateTermInput) (*Term, error) {
+	role, err := s.MemberRole(ctx, in.ClassID, in.ActorID)
+	if err != nil {
+		return nil, err
+	}
+	if !canEditRole(role) {
+		return nil, errForbidden
+	}
+	grade := strings.TrimSpace(in.Grade)
+	semester := strings.TrimSpace(in.Semester)
+	if grade == "" || semester == "" {
+		return nil, errors.New("请选择或填写年级和学期")
+	}
+
+	var carryCents int64
+	var carryTitle string
+	if in.CarryFromTermID != "" {
+		src, err := s.GetTerm(ctx, in.CarryFromTermID)
+		if err != nil {
+			return nil, err
+		}
+		if src.ClassID != in.ClassID {
+			return nil, errForbidden
+		}
+		if in.CarryBalanceCents != nil {
+			carryCents = *in.CarryBalanceCents
+		} else {
+			sum, err := s.termSummary(ctx, src.ID)
+			if err != nil {
+				return nil, err
+			}
+			if sum.BalanceCents > 0 {
+				carryCents = sum.BalanceCents
+			}
+		}
+		carryTitle = strings.TrimSpace(in.CarryTitle)
+		if carryTitle == "" {
+			if grade != src.Grade {
+				carryTitle = "上学年结余"
+			} else {
+				carryTitle = "上学期结余"
+			}
+		}
+	}
+
+	now := nowISO()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var maxOrder int
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM terms WHERE class_id = ?`, in.ClassID).Scan(&maxOrder)
+
+	t := &Term{
+		ID:        uuid.NewString(),
+		ClassID:   in.ClassID,
+		Grade:     grade,
+		Semester:  semester,
+		SortOrder: maxOrder,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO terms (id, class_id, grade, semester, sort_order, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, t.ID, t.ClassID, t.Grade, t.Semester, t.SortOrder, t.CreatedAt, t.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	if carryCents > 0 {
+		today := time.Now().Format("2006-01-02")
+		eid := uuid.NewString()
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO term_entries (id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
+			VALUES (?, ?, ?, 'income', ?, '上期结转', ?, 0, '', ?, ?)
+		`, eid, t.ID, t.ClassID, carryTitle, today, now, now)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO term_entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
+			VALUES (?, ?, ?, 1, ?, '', ?, '', 0, '', '', 0)
+		`, uuid.NewString(), eid, carryTitle, carryCents, carryCents)
+		if err != nil {
+			return nil, err
+		}
+		_ = insertAuditLog(ctx, tx, t.ID, t.ClassID, in.ActorID, in.ActorName, "create_entry", eid, carryTitle,
+			fmt.Sprintf("结转收入「%s」+¥%s", carryTitle, formatYuan(carryCents)), now)
+	}
+
+	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, in.ClassID)
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *Store) UpdateTerm(ctx context.Context, termID, userID, grade, semester string) (*Term, error) {
+	t, err := s.GetTerm(ctx, termID)
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.MemberRole(ctx, t.ClassID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !canEditRole(role) {
+		return nil, errForbidden
+	}
+	t.Grade = strings.TrimSpace(grade)
+	t.Semester = strings.TrimSpace(semester)
+	if t.Grade == "" || t.Semester == "" {
+		return nil, errors.New("请填写年级和学期")
+	}
+	t.UpdatedAt = nowISO()
+	_, err = s.db.ExecContext(ctx, `UPDATE terms SET grade = ?, semester = ?, updated_at = ? WHERE id = ?`, t.Grade, t.Semester, t.UpdatedAt, t.ID)
+	return t, err
+}
+
+func (s *Store) DeleteTerm(ctx context.Context, termID, userID string) error {
+	t, err := s.GetTerm(ctx, termID)
+	if err != nil {
+		return err
+	}
+	role, err := s.MemberRole(ctx, t.ClassID, userID)
+	if err != nil {
+		return err
+	}
+	if role != RoleOwner {
+		return errForbidden
+	}
+	files, err := s.listStorageNamesByTerm(ctx, termID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM terms WHERE id = ?`, termID); err != nil {
 		return err
 	}
 	for _, f := range files {
@@ -771,20 +913,20 @@ func (s *Store) DeleteLedger(ctx context.Context, id, userID string) error {
 
 // --- Class Members ---
 
-func (s *Store) ListMembers(ctx context.Context, ledgerID string) ([]LedgerMember, error) {
+func (s *Store) ListMembers(ctx context.Context, classID string) ([]ClassMember, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ledger_id, user_id, role, display_name, joined_at
-		FROM ledger_members WHERE ledger_id = ?
+		SELECT class_id, user_id, role, display_name, joined_at
+		FROM class_members WHERE class_id = ?
 		ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at ASC
-	`, ledgerID)
+	`, classID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []LedgerMember{}
+	out := []ClassMember{}
 	for rows.Next() {
-		var m LedgerMember
-		if err := rows.Scan(&m.LedgerID, &m.UserID, &m.Role, &m.DisplayName, &m.JoinedAt); err != nil {
+		var m ClassMember
+		if err := rows.Scan(&m.ClassID, &m.UserID, &m.Role, &m.DisplayName, &m.JoinedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -797,8 +939,8 @@ type AddMemberInput struct {
 	DisplayName string `json:"displayName"`
 }
 
-func (s *Store) AddMembers(ctx context.Context, ledgerID, actorID string, list []AddMemberInput) error {
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+func (s *Store) AddMembers(ctx context.Context, classID, actorID string, list []AddMemberInput) error {
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return err
 	}
@@ -820,9 +962,9 @@ func (s *Store) AddMembers(ctx context.Context, ledgerID, actorID string, list [
 			continue
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, display_name, joined_at)
+			INSERT OR IGNORE INTO class_members (class_id, user_id, role, display_name, joined_at)
 			VALUES (?, ?, 'member', ?, ?)
-		`, ledgerID, uid, strings.TrimSpace(m.DisplayName), now)
+		`, classID, uid, strings.TrimSpace(m.DisplayName), now)
 		if err != nil {
 			return err
 		}
@@ -830,8 +972,8 @@ func (s *Store) AddMembers(ctx context.Context, ledgerID, actorID string, list [
 	return tx.Commit()
 }
 
-func (s *Store) SetMemberRole(ctx context.Context, ledgerID, actorID, targetUserID, newRole string) error {
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+func (s *Store) SetMemberRole(ctx context.Context, classID, actorID, targetUserID, newRole string) error {
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return err
 	}
@@ -845,8 +987,8 @@ func (s *Store) SetMemberRole(ctx context.Context, ledgerID, actorID, targetUser
 		return errors.New("角色只能是 admin 或 member")
 	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE ledger_members SET role = ? WHERE ledger_id = ? AND user_id = ? AND role != 'owner'
-	`, newRole, ledgerID, targetUserID)
+		UPDATE class_members SET role = ? WHERE class_id = ? AND user_id = ? AND role != 'owner'
+	`, newRole, classID, targetUserID)
 	if err != nil {
 		return err
 	}
@@ -856,8 +998,8 @@ func (s *Store) SetMemberRole(ctx context.Context, ledgerID, actorID, targetUser
 	return nil
 }
 
-func (s *Store) RemoveMember(ctx context.Context, ledgerID, actorID, targetUserID string) error {
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+func (s *Store) RemoveMember(ctx context.Context, classID, actorID, targetUserID string) error {
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return err
 	}
@@ -868,32 +1010,32 @@ func (s *Store) RemoveMember(ctx context.Context, ledgerID, actorID, targetUserI
 		return errors.New("创建者不能移除自己")
 	}
 	_, err = s.db.ExecContext(ctx, `
-		DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ? AND role != 'owner'
-	`, ledgerID, targetUserID)
+		DELETE FROM class_members WHERE class_id = ? AND user_id = ? AND role != 'owner'
+	`, classID, targetUserID)
 	return err
 }
 
-func (s *Store) LeaveLedger(ctx context.Context, ledgerID, userID string) error {
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+func (s *Store) LeaveClass(ctx context.Context, classID, userID string) error {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return err
 	}
 	if role == RoleOwner {
 		return errors.New("创建者不能直接退出班级，可选择解散班级")
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID)
+	_, err = s.db.ExecContext(ctx, `DELETE FROM class_members WHERE class_id = ? AND user_id = ?`, classID, userID)
 	return err
 }
 
-// --- Audit Logs (Append-only, immutable) ---
+// --- Audit Logs ---
 
-func (s *Store) ListAuditLogs(ctx context.Context, ledgerID string) ([]AuditLog, error) {
+func (s *Store) ListAuditLogs(ctx context.Context, termID string) ([]AuditLog, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, ledger_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at
-		FROM audit_logs WHERE ledger_id = ?
+		SELECT id, term_id, class_id, actor_id, actor_name, action, entry_id, entry_title, summary, created_at
+		FROM term_audit_logs WHERE term_id = ?
 		ORDER BY created_at DESC, rowid DESC
 		LIMIT 500
-	`, ledgerID)
+	`, termID)
 	if err != nil {
 		return nil, err
 	}
@@ -901,7 +1043,7 @@ func (s *Store) ListAuditLogs(ctx context.Context, ledgerID string) ([]AuditLog,
 	out := []AuditLog{}
 	for rows.Next() {
 		var a AuditLog
-		if err := rows.Scan(&a.ID, &a.LedgerID, &a.ActorID, &a.ActorName, &a.Action, &a.EntryID, &a.EntryTitle, &a.Summary, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.TermID, &a.ClassID, &a.ActorID, &a.ActorName, &a.Action, &a.EntryID, &a.EntryTitle, &a.Summary, &a.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -909,20 +1051,24 @@ func (s *Store) ListAuditLogs(ctx context.Context, ledgerID string) ([]AuditLog,
 	return out, rows.Err()
 }
 
-// --- Ledger Detail ---
+// --- Term Detail ---
 
-func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string, includeAttachments bool) (*LedgerDetail, error) {
-	l, err := s.GetLedger(ctx, ledgerID)
+func (s *Store) GetTermDetail(ctx context.Context, termID, viewerRole string, includeAttachments bool) (*TermDetail, error) {
+	t, err := s.GetTerm(ctx, termID)
 	if err != nil {
 		return nil, err
 	}
-	l.MyRole = viewerRole
+	c, err := s.GetClass(ctx, t.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	c.MyRole = viewerRole
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at
-		FROM entries WHERE ledger_id = ?
+		SELECT id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at
+		FROM term_entries WHERE term_id = ?
 		ORDER BY occurred_on ASC, sort_order ASC, created_at ASC
-	`, ledgerID)
+	`, termID)
 	if err != nil {
 		return nil, err
 	}
@@ -932,7 +1078,7 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 	entryIdx := map[string]int{}
 	for rows.Next() {
 		var e Entry
-		if err := rows.Scan(&e.ID, &e.LedgerID, &e.Kind, &e.Title, &e.Category, &e.OccurredOn, &e.SortOrder, &e.Note, &e.CreatedAt, &e.UpdatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.TermID, &e.ClassID, &e.Kind, &e.Title, &e.Category, &e.OccurredOn, &e.SortOrder, &e.Note, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, err
 		}
 		e.Items = []EntryItem{}
@@ -946,11 +1092,11 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 
 	itemRows, err := s.db.QueryContext(ctx, `
 		SELECT i.id, i.entry_id, i.title, i.quantity, i.unit_price_cents, i.formula, i.amount_cents, i.payer, i.reimbursed, i.reimbursed_at, i.note, i.sort_order
-		FROM entry_items i
-		JOIN entries e ON e.id = i.entry_id
-		WHERE e.ledger_id = ?
+		FROM term_entry_items i
+		JOIN term_entries e ON e.id = i.entry_id
+		WHERE e.term_id = ?
 		ORDER BY i.sort_order ASC, i.rowid ASC
-	`, ledgerID)
+	`, termID)
 	if err != nil {
 		return nil, err
 	}
@@ -980,17 +1126,17 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 
 	if includeAttachments {
 		attRows, err := s.db.QueryContext(ctx, `
-			SELECT id, entry_id, ledger_id, filename, content_type, size_bytes, storage_name, created_at
-			FROM attachments WHERE ledger_id = ?
+			SELECT id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at
+			FROM term_attachments WHERE term_id = ?
 			ORDER BY created_at ASC
-		`, ledgerID)
+		`, termID)
 		if err != nil {
 			return nil, err
 		}
 		defer attRows.Close()
 		for attRows.Next() {
 			var a Attachment
-			if err := attRows.Scan(&a.ID, &a.EntryID, &a.LedgerID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.StorageName, &a.CreatedAt); err != nil {
+			if err := attRows.Scan(&a.ID, &a.EntryID, &a.TermID, &a.ClassID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.StorageName, &a.CreatedAt); err != nil {
 				return nil, err
 			}
 			if idx, ok := entryIdx[a.EntryID]; ok {
@@ -1084,13 +1230,14 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 		return categories[i].AmountCents > categories[j].AmountCents
 	})
 
-	auditLogs, err := s.ListAuditLogs(ctx, ledgerID)
+	auditLogs, err := s.ListAuditLogs(ctx, termID)
 	if err != nil {
 		return nil, err
 	}
 
-	return &LedgerDetail{
-		Ledger:         *l,
+	return &TermDetail{
+		Class:          *c,
+		Term:           *t,
 		Summary:        sum,
 		Entries:        entries,
 		Reimbursements: reimbursements,
@@ -1098,6 +1245,8 @@ func (s *Store) GetLedgerDetail(ctx context.Context, ledgerID, viewerRole string
 		AuditLogs:      auditLogs,
 	}, nil
 }
+
+// --- Entries ---
 
 type UpsertEntryItemInput struct {
 	Title          string  `json:"title"`
@@ -1131,7 +1280,6 @@ func validateEntryInput(in *UpsertEntryInput) error {
 	if _, err := time.Parse("2006-01-02", in.OccurredOn); err != nil {
 		return errors.New("日期格式需为 YYYY-MM-DD")
 	}
-	// 不能选择未来日期（允许 UTC+14 以兼容全球各时区的「今天」）
 	maxDate := time.Now().UTC().Add(14 * time.Hour).Format("2006-01-02")
 	if in.OccurredOn > maxDate {
 		return errors.New("日期不能晚于今天")
@@ -1197,8 +1345,12 @@ func kindSign(kind string) string {
 	return "-"
 }
 
-func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName string, in UpsertEntryInput) (*Entry, error) {
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+func (s *Store) CreateEntry(ctx context.Context, termID, actorID, actorName string, in UpsertEntryInput) (*Entry, error) {
+	t, err := s.GetTerm(ctx, termID)
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.MemberRole(ctx, t.ClassID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -1218,12 +1370,12 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName st
 	defer tx.Rollback()
 
 	var maxOrder int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM entries WHERE ledger_id = ? AND occurred_on = ?`, ledgerID, in.OccurredOn).Scan(&maxOrder)
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM term_entries WHERE term_id = ? AND occurred_on = ?`, termID, in.OccurredOn).Scan(&maxOrder)
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO entries (id, ledger_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, eid, ledgerID, in.Kind, in.Title, strings.TrimSpace(in.Category), in.OccurredOn, maxOrder, strings.TrimSpace(in.Note), now, now)
+		INSERT INTO term_entries (id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, eid, termID, t.ClassID, in.Kind, in.Title, strings.TrimSpace(in.Category), in.OccurredOn, maxOrder, strings.TrimSpace(in.Note), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1239,7 +1391,7 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName st
 			reimAt = now
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
+			INSERT INTO term_entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, iid, eid, it.Title, it.Quantity, it.UnitPriceCents, it.Formula, it.AmountCents, it.Payer, reim, reimAt, it.Note, i)
 		if err != nil {
@@ -1263,18 +1415,20 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName st
 	}
 
 	summary := fmt.Sprintf("新增%s「%s」（%s）%s¥%s，共 %d 项明细", kindCN(in.Kind), in.Title, in.OccurredOn, kindSign(in.Kind), formatYuan(total), len(items))
-	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "create_entry", eid, in.Title, summary, now); err != nil {
+	if err := insertAuditLog(ctx, tx, termID, t.ClassID, actorID, actorName, "create_entry", eid, in.Title, summary, now); err != nil {
 		return nil, err
 	}
 
-	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
+	_, _ = tx.ExecContext(ctx, `UPDATE terms SET updated_at = ? WHERE id = ?`, now, termID)
+	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, t.ClassID)
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
 	return &Entry{
 		ID:          eid,
-		LedgerID:    ledgerID,
+		TermID:      termID,
+		ClassID:     t.ClassID,
 		Kind:        in.Kind,
 		Title:       in.Title,
 		Category:    strings.TrimSpace(in.Category),
@@ -1289,34 +1443,25 @@ func (s *Store) CreateEntry(ctx context.Context, ledgerID, actorID, actorName st
 	}, nil
 }
 
-func (s *Store) entrySnapshot(ctx context.Context, entryID string) (ledgerID, kind, title, occurredOn string, totalCents int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT ledger_id, kind, title, occurred_on FROM entries WHERE id = ?`, entryID).
-		Scan(&ledgerID, &kind, &title, &occurredOn)
+func (s *Store) entrySnapshot(ctx context.Context, entryID string) (termID, classID, kind, title, occurredOn string, totalCents int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT term_id, class_id, kind, title, occurred_on FROM term_entries WHERE id = ?`, entryID).
+		Scan(&termID, &classID, &kind, &title, &occurredOn)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", "", "", 0, errNotFound
+		return "", "", "", "", "", 0, errNotFound
 	}
 	if err != nil {
-		return "", "", "", "", 0, err
+		return "", "", "", "", "", 0, err
 	}
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount_cents), 0) FROM entry_items WHERE entry_id = ?`, entryID).Scan(&totalCents)
-	return ledgerID, kind, title, occurredOn, totalCents, nil
-}
-
-func (s *Store) entryLedgerID(ctx context.Context, entryID string) (string, error) {
-	var ledgerID string
-	err := s.db.QueryRowContext(ctx, `SELECT ledger_id FROM entries WHERE id = ?`, entryID).Scan(&ledgerID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errNotFound
-	}
-	return ledgerID, err
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount_cents), 0) FROM term_entry_items WHERE entry_id = ?`, entryID).Scan(&totalCents)
+	return termID, classID, kind, title, occurredOn, totalCents, nil
 }
 
 func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName string, in UpsertEntryInput) (*Entry, error) {
-	ledgerID, oldKind, oldTitle, _, oldTotal, err := s.entrySnapshot(ctx, entryID)
+	termID, classID, oldKind, oldTitle, _, oldTotal, err := s.entrySnapshot(ctx, entryID)
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -1335,13 +1480,13 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName str
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		UPDATE entries SET kind = ?, title = ?, category = ?, occurred_on = ?, note = ?, updated_at = ?
+		UPDATE term_entries SET kind = ?, title = ?, category = ?, occurred_on = ?, note = ?, updated_at = ?
 		WHERE id = ?
 	`, in.Kind, in.Title, strings.TrimSpace(in.Category), in.OccurredOn, strings.TrimSpace(in.Note), now, entryID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM entry_items WHERE entry_id = ?`, entryID); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM term_entry_items WHERE entry_id = ?`, entryID); err != nil {
 		return nil, err
 	}
 
@@ -1356,7 +1501,7 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName str
 			reimAt = now
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
+			INSERT INTO term_entry_items (id, entry_id, title, quantity, unit_price_cents, formula, amount_cents, payer, reimbursed, reimbursed_at, note, sort_order)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, iid, entryID, it.Title, it.Quantity, it.UnitPriceCents, it.Formula, it.AmountCents, it.Payer, reim, reimAt, it.Note, i)
 		if err != nil {
@@ -1386,17 +1531,19 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName str
 		summary = fmt.Sprintf("修改%s「%s」→「%s」：%s¥%s → %s¥%s",
 			kindCN(oldKind), oldTitle, in.Title, kindSign(oldKind), formatYuan(oldTotal), kindSign(in.Kind), formatYuan(total))
 	}
-	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "update_entry", entryID, in.Title, summary, now); err != nil {
+	if err := insertAuditLog(ctx, tx, termID, classID, actorID, actorName, "update_entry", entryID, in.Title, summary, now); err != nil {
 		return nil, err
 	}
 
-	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
+	_, _ = tx.ExecContext(ctx, `UPDATE terms SET updated_at = ? WHERE id = ?`, now, termID)
+	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, classID)
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &Entry{
 		ID:         entryID,
-		LedgerID:   ledgerID,
+		TermID:     termID,
+		ClassID:    classID,
 		Kind:       in.Kind,
 		Title:      in.Title,
 		Category:   strings.TrimSpace(in.Category),
@@ -1409,11 +1556,11 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName str
 }
 
 func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName string) error {
-	ledgerID, oldKind, oldTitle, oldDate, oldTotal, err := s.entrySnapshot(ctx, entryID)
+	termID, classID, oldKind, oldTitle, oldDate, oldTotal, err := s.entrySnapshot(ctx, entryID)
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return err
 	}
@@ -1431,14 +1578,15 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName str
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, entryID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM term_entries WHERE id = ?`, entryID); err != nil {
 		return err
 	}
 	summary := fmt.Sprintf("删除%s「%s」（%s）%s¥%s", kindCN(oldKind), oldTitle, oldDate, kindSign(oldKind), formatYuan(oldTotal))
-	if err := insertAuditLog(ctx, tx, ledgerID, actorID, actorName, "delete_entry", entryID, oldTitle, summary, now); err != nil {
+	if err := insertAuditLog(ctx, tx, termID, classID, actorID, actorName, "delete_entry", entryID, oldTitle, summary, now); err != nil {
 		return err
 	}
-	_, _ = tx.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
+	_, _ = tx.ExecContext(ctx, `UPDATE terms SET updated_at = ? WHERE id = ?`, now, termID)
+	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, classID)
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -1449,21 +1597,21 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName str
 }
 
 func (s *Store) SetItemReimbursed(ctx context.Context, itemID, actorID, actorName string, reimbursed bool) error {
-	var ledgerID, entryID, entryTitle, itemTitle, payer string
+	var termID, classID, entryID, entryTitle, itemTitle, payer string
 	var amountCents int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT e.ledger_id, e.id, e.title, i.title, i.payer, i.amount_cents
-		FROM entry_items i
-		JOIN entries e ON e.id = i.entry_id
+		SELECT e.term_id, e.class_id, e.id, e.title, i.title, i.payer, i.amount_cents
+		FROM term_entry_items i
+		JOIN term_entries e ON e.id = i.entry_id
 		WHERE i.id = ?
-	`, itemID).Scan(&ledgerID, &entryID, &entryTitle, &itemTitle, &payer, &amountCents)
+	`, itemID).Scan(&termID, &classID, &entryID, &entryTitle, &itemTitle, &payer, &amountCents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+	role, err := s.MemberRole(ctx, classID, actorID)
 	if err != nil {
 		return err
 	}
@@ -1479,17 +1627,20 @@ func (s *Store) SetItemReimbursed(ctx context.Context, itemID, actorID, actorNam
 		reimAt = now
 		actionText = "标记已报销"
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE entry_items SET reimbursed = ?, reimbursed_at = ? WHERE id = ?`, reim, reimAt, itemID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE term_entry_items SET reimbursed = ?, reimbursed_at = ? WHERE id = ?`, reim, reimAt, itemID); err != nil {
 		return err
 	}
 	summary := fmt.Sprintf("%s：%s 垫付「%s · %s」¥%s", actionText, payer, entryTitle, itemTitle, formatYuan(amountCents))
-	_ = insertAuditLog(ctx, s.db, ledgerID, actorID, actorName, "reimburse", entryID, entryTitle, summary, now)
-	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
+	_ = insertAuditLog(ctx, s.db, termID, classID, actorID, actorName, "reimburse", entryID, entryTitle, summary, now)
 	return nil
 }
 
-func (s *Store) ReimbursePayer(ctx context.Context, ledgerID, actorID, actorName, payer string, reimbursed bool) (int64, error) {
-	role, err := s.MemberRole(ctx, ledgerID, actorID)
+func (s *Store) ReimbursePayer(ctx context.Context, termID, actorID, actorName, payer string, reimbursed bool) (int64, error) {
+	t, err := s.GetTerm(ctx, termID)
+	if err != nil {
+		return 0, err
+	}
+	role, err := s.MemberRole(ctx, t.ClassID, actorID)
 	if err != nil {
 		return 0, err
 	}
@@ -1507,28 +1658,27 @@ func (s *Store) ReimbursePayer(ctx context.Context, ledgerID, actorID, actorName
 	}
 	payer = strings.TrimSpace(payer)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE entry_items
+		UPDATE term_entry_items
 		SET reimbursed = ?, reimbursed_at = ?
-		WHERE payer = ? AND entry_id IN (SELECT id FROM entries WHERE ledger_id = ? AND kind = 'expense')
-	`, reim, reimAt, payer, ledgerID)
+		WHERE payer = ? AND entry_id IN (SELECT id FROM term_entries WHERE term_id = ? AND kind = 'expense')
+	`, reim, reimAt, payer, termID)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	if n > 0 {
 		summary := fmt.Sprintf("%s：%s（%d 项明细）", actionText, payer, n)
-		_ = insertAuditLog(ctx, s.db, ledgerID, actorID, actorName, "reimburse", "", payer, summary, now)
+		_ = insertAuditLog(ctx, s.db, termID, t.ClassID, actorID, actorName, "reimburse", "", payer, summary, now)
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, now, ledgerID)
 	return n, nil
 }
 
 func (s *Store) SaveAttachment(ctx context.Context, entryID, userID, filename, contentType string, data []byte) (*Attachment, error) {
-	ledgerID, err := s.entryLedgerID(ctx, entryID)
+	termID, classID, _, _, _, _, err := s.entrySnapshot(ctx, entryID)
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1545,7 +1695,8 @@ func (s *Store) SaveAttachment(ctx context.Context, entryID, userID, filename, c
 	att := &Attachment{
 		ID:          id,
 		EntryID:     entryID,
-		LedgerID:    ledgerID,
+		TermID:      termID,
+		ClassID:     classID,
 		Filename:    filename,
 		ContentType: contentType,
 		SizeBytes:   int64(len(data)),
@@ -1553,23 +1704,22 @@ func (s *Store) SaveAttachment(ctx context.Context, entryID, userID, filename, c
 		CreatedAt:   nowISO(),
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO attachments (id, entry_id, ledger_id, filename, content_type, size_bytes, storage_name, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, att.ID, att.EntryID, att.LedgerID, att.Filename, att.ContentType, att.SizeBytes, att.StorageName, att.CreatedAt)
+		INSERT INTO term_attachments (id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, att.ID, att.EntryID, att.TermID, att.ClassID, att.Filename, att.ContentType, att.SizeBytes, att.StorageName, att.CreatedAt)
 	if err != nil {
 		_ = os.Remove(fullPath)
 		return nil, err
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE ledgers SET updated_at = ? WHERE id = ?`, att.CreatedAt, ledgerID)
 	return att, nil
 }
 
 func (s *Store) GetAttachment(ctx context.Context, id string) (*Attachment, error) {
 	var a Attachment
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, entry_id, ledger_id, filename, content_type, size_bytes, storage_name, created_at
-		FROM attachments WHERE id = ?
-	`, id).Scan(&a.ID, &a.EntryID, &a.LedgerID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.StorageName, &a.CreatedAt)
+		SELECT id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at
+		FROM term_attachments WHERE id = ?
+	`, id).Scan(&a.ID, &a.EntryID, &a.TermID, &a.ClassID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.StorageName, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -1584,14 +1734,14 @@ func (s *Store) DeleteAttachment(ctx context.Context, id, userID string) error {
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, a.LedgerID, userID)
+	role, err := s.MemberRole(ctx, a.ClassID, userID)
 	if err != nil {
 		return err
 	}
 	if !canEditRole(role) {
 		return errForbidden
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM attachments WHERE id = ?`, id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM term_attachments WHERE id = ?`, id); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(s.receiptDir, a.StorageName))
@@ -1602,8 +1752,25 @@ func (s *Store) AttachmentPath(storageName string) string {
 	return filepath.Join(s.receiptDir, storageName)
 }
 
-func (s *Store) listStorageNamesByLedger(ctx context.Context, ledgerID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM attachments WHERE ledger_id = ?`, ledgerID)
+func (s *Store) listStorageNamesByClass(ctx context.Context, classID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE class_id = ?`, classID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listStorageNamesByTerm(ctx context.Context, termID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE term_id = ?`, termID)
 	if err != nil {
 		return nil, err
 	}
@@ -1620,7 +1787,7 @@ func (s *Store) listStorageNamesByLedger(ctx context.Context, ledgerID string) (
 }
 
 func (s *Store) listStorageNamesByEntry(ctx context.Context, entryID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM attachments WHERE entry_id = ?`, entryID)
+	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE entry_id = ?`, entryID)
 	if err != nil {
 		return nil, err
 	}
@@ -1651,10 +1818,10 @@ func extForContentType(ct string) string {
 	}
 }
 
-// --- Public Shares ---
+// --- Class-level Public Shares ---
 
-func (s *Store) ListShares(ctx context.Context, ledgerID, userID string) ([]ShareLink, error) {
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+func (s *Store) ListShares(ctx context.Context, classID, userID string) ([]ShareLink, error) {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1662,10 +1829,10 @@ func (s *Store) ListShares(ctx context.Context, ledgerID, userID string) ([]Shar
 		return []ShareLink{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, ledger_id, token, code, expires_at, revoked, show_attachments, view_count, created_at
-		FROM shares WHERE ledger_id = ? AND revoked = 0
+		SELECT id, class_id, token, code, expires_at, revoked, show_attachments, view_count, created_at
+		FROM class_shares WHERE class_id = ? AND revoked = 0
 		ORDER BY created_at DESC
-	`, ledgerID)
+	`, classID)
 	if err != nil {
 		return nil, err
 	}
@@ -1674,7 +1841,7 @@ func (s *Store) ListShares(ctx context.Context, ledgerID, userID string) ([]Shar
 	for rows.Next() {
 		var sh ShareLink
 		var rev, showAtt int
-		if err := rows.Scan(&sh.ID, &sh.LedgerID, &sh.Token, &sh.Code, &sh.ExpiresAt, &rev, &showAtt, &sh.ViewCount, &sh.CreatedAt); err != nil {
+		if err := rows.Scan(&sh.ID, &sh.ClassID, &sh.Token, &sh.Code, &sh.ExpiresAt, &rev, &showAtt, &sh.ViewCount, &sh.CreatedAt); err != nil {
 			return nil, err
 		}
 		sh.Revoked = rev != 0
@@ -1684,8 +1851,8 @@ func (s *Store) ListShares(ctx context.Context, ledgerID, userID string) ([]Shar
 	return out, rows.Err()
 }
 
-func (s *Store) CreateShare(ctx context.Context, ledgerID, userID, code string, expireDays int, showAttachments bool) (*ShareLink, error) {
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+func (s *Store) CreateShare(ctx context.Context, classID, userID, code string, expireDays int, showAttachments bool) (*ShareLink, error) {
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1710,7 +1877,7 @@ func (s *Store) CreateShare(ctx context.Context, ledgerID, userID, code string, 
 	}
 	sh := &ShareLink{
 		ID:              uuid.NewString(),
-		LedgerID:        ledgerID,
+		ClassID:         classID,
 		Token:           token,
 		Code:            code,
 		ExpiresAt:       expiresAt,
@@ -1720,9 +1887,9 @@ func (s *Store) CreateShare(ctx context.Context, ledgerID, userID, code string, 
 		CreatedAt:       nowISO(),
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO shares (id, ledger_id, token, code, expires_at, revoked, show_attachments, view_count, created_at)
+		INSERT INTO class_shares (id, class_id, token, code, expires_at, revoked, show_attachments, view_count, created_at)
 		VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?)
-	`, sh.ID, sh.LedgerID, sh.Token, sh.Code, sh.ExpiresAt, showInt, sh.CreatedAt)
+	`, sh.ID, sh.ClassID, sh.Token, sh.Code, sh.ExpiresAt, showInt, sh.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1730,22 +1897,22 @@ func (s *Store) CreateShare(ctx context.Context, ledgerID, userID, code string, 
 }
 
 func (s *Store) RevokeShare(ctx context.Context, shareID, userID string) error {
-	var ledgerID string
-	err := s.db.QueryRowContext(ctx, `SELECT ledger_id FROM shares WHERE id = ?`, shareID).Scan(&ledgerID)
+	var classID string
+	err := s.db.QueryRowContext(ctx, `SELECT class_id FROM class_shares WHERE id = ?`, shareID).Scan(&classID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
-	role, err := s.MemberRole(ctx, ledgerID, userID)
+	role, err := s.MemberRole(ctx, classID, userID)
 	if err != nil {
 		return err
 	}
 	if !canEditRole(role) {
 		return errForbidden
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE shares SET revoked = 1 WHERE id = ?`, shareID)
+	_, err = s.db.ExecContext(ctx, `UPDATE class_shares SET revoked = 1 WHERE id = ?`, shareID)
 	return err
 }
 
@@ -1753,9 +1920,9 @@ func (s *Store) ShareByToken(ctx context.Context, token string) (*ShareLink, err
 	var sh ShareLink
 	var rev, showAtt int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, ledger_id, token, code, expires_at, revoked, show_attachments, view_count, created_at
-		FROM shares WHERE token = ?
-	`, token).Scan(&sh.ID, &sh.LedgerID, &sh.Token, &sh.Code, &sh.ExpiresAt, &rev, &showAtt, &sh.ViewCount, &sh.CreatedAt)
+		SELECT id, class_id, token, code, expires_at, revoked, show_attachments, view_count, created_at
+		FROM class_shares WHERE token = ?
+	`, token).Scan(&sh.ID, &sh.ClassID, &sh.Token, &sh.Code, &sh.ExpiresAt, &rev, &showAtt, &sh.ViewCount, &sh.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -1768,6 +1935,6 @@ func (s *Store) ShareByToken(ctx context.Context, token string) (*ShareLink, err
 }
 
 func (s *Store) IncrementShareView(ctx context.Context, shareID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE shares SET view_count = view_count + 1 WHERE id = ?`, shareID)
+	_, err := s.db.ExecContext(ctx, `UPDATE class_shares SET view_count = view_count + 1 WHERE id = ?`, shareID)
 	return err
 }
