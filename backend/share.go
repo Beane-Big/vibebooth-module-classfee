@@ -70,7 +70,7 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 		"expiresAt":       sh.ExpiresAt,
 		"needCode":        sh.Code != "",
 		"unlocked":        app.isShareUnlocked(r, sh),
-		"showAttachments": sh.ShowAttachments,
+		"showAttachments": true,
 	}
 
 	if app.isShareUnlocked(r, sh) {
@@ -98,7 +98,7 @@ func (app *App) handlePublicShareInfo(w http.ResponseWriter, r *http.Request, sh
 		}
 
 		if pickedTerm != nil {
-			detail, err := app.store.GetTermDetail(r.Context(), pickedTerm.ID, "", sh.ShowAttachments)
+			detail, err := app.store.GetTermDetail(r.Context(), pickedTerm.ID, "", true)
 			if err != nil {
 				slog.Error("读取公示明细失败", "err", err)
 				writeError(w, http.StatusInternalServerError, "读取失败")
@@ -157,10 +157,6 @@ func (app *App) handlePublicShareUnlock(w http.ResponseWriter, r *http.Request, 
 }
 
 func (app *App) handlePublicShareAttachment(w http.ResponseWriter, r *http.Request, sh *ShareLink) {
-	if !sh.ShowAttachments {
-		writeError(w, http.StatusForbidden, "此公示未开放凭证查看")
-		return
-	}
 	att, err := app.store.GetAttachment(r.Context(), r.PathValue("id"))
 	if errors.Is(err, errNotFound) {
 		writeError(w, http.StatusNotFound, "凭证不存在")

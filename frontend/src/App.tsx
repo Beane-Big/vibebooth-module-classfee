@@ -93,7 +93,6 @@ export function App() {
   // Share form
   const [shareCode, setShareCode] = useState("");
   const [shareDays, setShareDays] = useState(30);
-  const [shareShowAtt, setShareShowAtt] = useState(true);
   const [creatingShare, setCreatingShare] = useState(false);
 
   // Category tag form
@@ -287,7 +286,6 @@ export function App() {
       await createShare(activeClassId, {
         code: shareCode.trim(),
         expireDays: shareDays,
-        showAttachments: shareShowAtt,
       });
       setShareCode("");
       await refreshClassAux(activeClassId);
@@ -791,15 +789,7 @@ export function App() {
                           />
                         </div>
                       </div>
-                      <div className="row-between wrap" style={{ marginTop: 4 }}>
-                        <label className="row" style={{ fontSize: 13, cursor: "pointer" }}>
-                          <input
-                            type="checkbox"
-                            checked={shareShowAtt}
-                            onChange={(e) => setShareShowAtt(e.target.checked)}
-                          />
-                          允许查看小票凭证
-                        </label>
+                      <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
                         <button type="button" className="btn btn-primary btn-sm" disabled={creatingShare} onClick={handleCreateShare}>
                           {creatingShare ? "生成中…" : "生成分享链接"}
                         </button>
@@ -818,7 +808,6 @@ export function App() {
                               <span className="chip">
                                 {sh.expiresAt ? `至 ${sh.expiresAt.slice(0, 10)}` : "长期有效"}
                               </span>
-                              {!sh.showAttachments && <span className="chip">隐藏凭证</span>}
                             </div>
                             <div className="row" style={{ gap: 6 }}>
                               <button type="button" className="btn btn-sm btn-primary" onClick={() => copyShareText(sh)}>

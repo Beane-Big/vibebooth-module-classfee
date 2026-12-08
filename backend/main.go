@@ -627,11 +627,7 @@ func (app *App) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	showAtt := true
-	if in.ShowAttachments != nil {
-		showAtt = *in.ShowAttachments
-	}
-	sh, err := app.store.CreateShare(r.Context(), r.PathValue("id"), u.ID, in.Code, in.ExpireDays, showAtt)
+	sh, err := app.store.CreateShare(r.Context(), r.PathValue("id"), u.ID, in.Code, in.ExpireDays, true)
 	if err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			handleStoreErr(w, err)

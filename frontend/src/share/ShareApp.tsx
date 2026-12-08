@@ -205,7 +205,7 @@ export function ShareApp() {
                           key={entry.id}
                           entry={entry}
                           canEdit={false}
-                          showAttachments={data.showAttachments}
+                          showAttachments
                           getAttachmentUrl={(id) => publicAttachmentUrl(token, id)}
                           onView={() => setViewingEntry(entry)}
                           onPreviewImage={setLightboxSrc}
@@ -275,7 +275,7 @@ export function ShareApp() {
         <EntryDetailModal
           entry={viewingEntry}
           canEdit={false}
-          showAttachments={data.showAttachments}
+          showAttachments
           getAttachmentUrl={(id) => publicAttachmentUrl(token, id)}
           onPreviewImage={setLightboxSrc}
           onClose={() => setViewingEntry(null)}
