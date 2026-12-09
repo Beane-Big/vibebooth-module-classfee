@@ -267,7 +267,7 @@ export function EntryModal({ classInfo, termId, initialKind, editing, onClose, o
                 <div className="row" style={{ gap: 6 }}>
                   <input
                     className="input"
-                    style={{ width: 120, padding: "5px 10px", fontSize: 13 }}
+                    style={{ width: 120, padding: "5px 10px" }}
                     value={newCatName}
                     onChange={(e) => setNewCatName(e.target.value)}
                     autoFocus

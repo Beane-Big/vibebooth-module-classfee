@@ -543,6 +543,13 @@ body {
   border-color: var(--accent);
 }
 
+@media (max-width: 768px) {
+  input, select, textarea,
+  .input, .select, .textarea, .ledger-select {
+    font-size: 16px;
+  }
+}
+
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
