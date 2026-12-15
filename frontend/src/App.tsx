@@ -469,7 +469,6 @@ export function App() {
           tab={!canEdit && tab === "share" ? "timeline" : tab}
           pendingCount={pendingReimburseCount}
           canShare={canEdit}
-          onQuickAdd={canEdit && activeTerm ? () => setEntryModal({ kind: "expense" }) : undefined}
           onChange={setTab}
         />
       )}
@@ -496,7 +495,7 @@ export function App() {
         ) : (
           activeClass && (
             <div className="stack">
-              {/* 顶部：班级切换与基本信息 */}
+              {/* 顶部：左侧班级，右侧学期下拉 */}
               <div className="ledger-bar">
                 <div className="row wrap" style={{ gap: 8 }}>
                   {classes.length > 1 ? (
@@ -516,27 +515,23 @@ export function App() {
                     <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{activeClass.name}</h1>
                   )}
                   {activeClass.studentCount > 0 && <span className="chip">{activeClass.studentCount} 人</span>}
-                  <span className={`chip ${isOwner ? "chip-accent" : myRole === "admin" ? "chip-success" : ""}`}>
-                    {ROLE_LABELS[myRole] || "班级成员"}
-                  </span>
                 </div>
-              </div>
 
-              {/* 扁平年级+学期切换栏 */}
-              {activeClass.terms.length > 0 && (
-                <div className="row wrap" style={{ gap: 8 }}>
-                  {activeClass.terms.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`btn btn-sm ${t.id === activeTermId ? "btn-primary" : ""}`}
-                      onClick={() => handleSelectTerm(t.id)}
-                    >
-                      {formatTermLabel(t)}
-                    </button>
-                  ))}
-                </div>
-              )}
+                {activeClass.terms.length > 0 && (
+                  <select
+                    className="ledger-select"
+                    value={activeTermId}
+                    onChange={(e) => handleSelectTerm(e.target.value)}
+                    aria-label="切换学期"
+                  >
+                    {activeClass.terms.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {formatTermLabel(t)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
 
               {/* 新学年（9月1日后）/ 新学期（农历正月十五后）提醒 */}
               {newTermPrompt && (
@@ -977,59 +972,65 @@ export function App() {
                   {/* Class & Term Management */}
                   <section className="card stack">
                     <h2 className="card-title" style={{ margin: 0 }}>班级与学期管理</h2>
-                    <div className="row wrap">
+                    <div className="mgmt-grid">
                       {canEdit && (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() =>
-                            setTermModal({
-                              classInfo: activeClass,
-                              carryFrom: activeClass.terms[0] ?? null,
-                            })
-                          }
-                        >
-                          + 新增学期
-                        </button>
-                      )}
-                      {canEdit && activeTerm && (
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => setTermModal({ classInfo: activeClass, editing: activeTerm })}
-                        >
-                          编辑当前学期
-                        </button>
-                      )}
-                      {isOwner && (
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => setClassModal({ mode: "edit", cls: activeClass })}
-                        >
-                          编辑班级信息
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() =>
+                              setTermModal({
+                                classInfo: activeClass,
+                                carryFrom: activeClass.terms[0] ?? null,
+                              })
+                            }
+                          >
+                            新增学期
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={!activeTerm}
+                            onClick={() => activeTerm && setTermModal({ classInfo: activeClass, editing: activeTerm })}
+                          >
+                            编辑学期
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
                         className="btn"
                         onClick={() => setClassModal({ mode: "create" })}
                       >
-                        + 创建新班级
+                        新增班级
                       </button>
-                      {isOwner && activeTerm && activeClass.terms.length > 1 && (
-                        <button type="button" className="btn btn-danger" onClick={handleDeleteTerm}>
-                          删除当前学期
-                        </button>
-                      )}
                       {isOwner ? (
-                        <button type="button" className="btn btn-danger" onClick={handleDeleteClass}>
-                          解散当前班级
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setClassModal({ mode: "edit", cls: activeClass })}
+                        >
+                          编辑班级
                         </button>
                       ) : (
                         <button type="button" className="btn btn-danger" onClick={handleLeaveClass}>
-                          退出当前班级
+                          退出班级
                         </button>
+                      )}
+                      {isOwner && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            disabled={!activeTerm || activeClass.terms.length <= 1}
+                            onClick={handleDeleteTerm}
+                          >
+                            删除学期
+                          </button>
+                          <button type="button" className="btn btn-danger" onClick={handleDeleteClass}>
+                            解散班级
+                          </button>
+                        </>
                       )}
                     </div>
                   </section>

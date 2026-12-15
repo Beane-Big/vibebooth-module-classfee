@@ -384,12 +384,7 @@ export function EntryModal({
     <div className="modal-backdrop is-page">
       <div className="modal is-page" onClick={(e) => e.stopPropagation()}>
         <header className="sheet-header">
-          <div className="row" style={{ gap: 10 }}>
-            <button type="button" className="btn btn-sm" onClick={requestClose}>
-              返回
-            </button>
-            <h3 style={{ margin: 0, fontSize: 17 }}>{editing ? "编辑记录" : "记一笔"}</h3>
-          </div>
+          <h3 style={{ margin: 0, fontSize: 18 }}>{editing ? "编辑记录" : "记一笔"}</h3>
           <strong
             style={{ fontSize: 18, fontVariantNumeric: "tabular-nums" }}
             className={kind === "income" ? "num-income" : ""}
@@ -411,17 +406,23 @@ export function EntryModal({
                   收入
                 </button>
               </div>
-              {!detailedMode ? (
-                <button type="button" className="btn btn-sm" onClick={enterDetailedMode}>
-                  按数量×单价 / 多明细
+              <div className="seg">
+                <button
+                  type="button"
+                  className={!detailedMode ? "active" : ""}
+                  disabled={detailedMode && items.length > 1}
+                  onClick={enterSimpleMode}
+                >
+                  单笔
                 </button>
-              ) : (
-                items.length === 1 && (
-                  <button type="button" className="btn btn-sm" onClick={enterSimpleMode}>
-                    切回单笔录入
-                  </button>
-                )
-              )}
+                <button
+                  type="button"
+                  className={detailedMode ? "active" : ""}
+                  onClick={enterDetailedMode}
+                >
+                  多明细
+                </button>
+              </div>
             </div>
 
             {kind === "income" && classInfo.studentCount > 0 && (
