@@ -178,6 +178,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .row {
@@ -593,6 +594,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .field label {
@@ -603,6 +605,8 @@ body {
 
 .input, .select, .textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   font: inherit;
   font-size: 15px;
   color: var(--text);
@@ -638,6 +642,7 @@ body {
 }
 .amount-input {
   width: 100%;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -664,13 +669,13 @@ body {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 
 .mgmt-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 .mgmt-grid .btn {
@@ -679,7 +684,7 @@ body {
 
 @media (max-width: 520px) {
   .grid-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .stat-grid {
     gap: 6px;
@@ -708,6 +713,7 @@ body {
   width: 100%;
   max-width: 560px;
   max-height: 90vh;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--surface);
@@ -738,6 +744,7 @@ body {
 
 .sheet-body {
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -807,6 +814,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 /* Lightbox */
