@@ -3,25 +3,26 @@ import type { Entry } from "../types";
 
 interface Props {
   entry: Entry;
-  canEdit?: boolean;
   showAttachments?: boolean;
   getAttachmentUrl: (id: string) => string;
   onView: () => void;
   onPreviewImage: (url: string) => void;
-  onEdit?: () => void;
-  onDelete?: () => void;
 }
 
 export function EntryCard({
   entry,
-  canEdit,
   showAttachments = true,
   getAttachmentUrl,
   onView,
   onPreviewImage,
-  onEdit,
-  onDelete,
 }: Props) {
+  const onlyItem = entry.items.length === 1 ? entry.items[0] : null;
+  const isSimpleSingle =
+    onlyItem !== null &&
+    onlyItem.quantity === 1 &&
+    onlyItem.title.trim() === entry.title.trim() &&
+    !onlyItem.note;
+
   return (
     <article
       className="card entry-card"
@@ -33,6 +34,11 @@ export function EntryCard({
           <div className="row wrap" style={{ gap: 6, marginBottom: 4 }}>
             <h3 className="entry-title">{entry.title}</h3>
             {entry.category && <span className="chip">{entry.category}</span>}
+            {isSimpleSingle && onlyItem.payer && (
+              <span className={`chip ${onlyItem.reimbursed ? "chip-success" : "chip-warn"}`}>
+                {onlyItem.payer} · {onlyItem.reimbursed ? "已报销" : "待报销"}
+              </span>
+            )}
           </div>
           <div className="muted">{entry.occurredOn}</div>
         </div>
@@ -41,7 +47,7 @@ export function EntryCard({
         </div>
       </div>
 
-      {entry.items.length > 0 && (
+      {entry.items.length > 0 && !isSimpleSingle && (
         <div className="entry-items">
           {entry.items.map((it) => {
             const calc = formatItemCalc(it);
@@ -83,17 +89,10 @@ export function EntryCard({
       )}
 
       <div className="entry-footer">
-        <span className="running-bal">班费剩余：¥{formatYuan(entry.runningBalanceCents)}</span>
-        {canEdit && onEdit && onDelete && (
-          <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="btn btn-sm" onClick={onEdit}>
-              编辑
-            </button>
-            <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
-              删除
-            </button>
-          </div>
-        )}
+        <span className={`running-bal ${entry.runningBalanceCents < 0 ? "is-neg" : ""}`}>
+          班费剩余：¥{formatYuan(entry.runningBalanceCents)}
+        </span>
+        <span className="muted" style={{ fontSize: 12 }}>详情 ›</span>
       </div>
     </article>
   );

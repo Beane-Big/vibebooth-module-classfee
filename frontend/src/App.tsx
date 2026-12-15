@@ -98,10 +98,16 @@ export function App() {
   // Category tag form
   const [newExpCat, setNewExpCat] = useState("");
   const [newIncCat, setNewIncCat] = useState("");
+  const [copiedKey, setCopiedKey] = useState("");
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 2400);
+  }, []);
+
+  const markCopied = useCallback((key: string) => {
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 2000);
   }, []);
 
   const refreshClassAux = useCallback(async (classId: string) => {
@@ -236,14 +242,30 @@ export function App() {
     return contacts.filter((c) => !memberIds.has(c.userId));
   }, [contacts, members]);
 
-  async function handleDeleteEntry(entry: Entry) {
-    if (!window.confirm(`确定删除「${entry.title}」？`)) return;
+  const payerSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const push = (raw: string) => {
+      const name = raw.trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      list.push(name);
+    };
+    detail?.reimbursements.forEach((r) => push(r.payer));
+    members.forEach((m) => push(m.displayName));
+    return list;
+  }, [detail, members]);
+
+  async function handleDeleteEntry(entry: Entry): Promise<boolean> {
+    if (!window.confirm(`确定删除「${entry.title}」？`)) return false;
     try {
       await deleteEntry(entry.id);
       await refreshAll(activeClassId, activeTermId);
       showToast("已删除");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
+      return false;
     }
   }
 
@@ -273,6 +295,7 @@ export function App() {
     const text = formatWechatReport(detail);
     try {
       await navigator.clipboard.writeText(text);
+      markCopied("wechat");
       showToast("已复制");
     } catch {
       window.prompt("复制以下内容：", text);
@@ -320,6 +343,7 @@ export function App() {
     const text = sh.code ? `${title}班费公示：${url}\n提取码：${sh.code}` : `${title}班费公示：${url}`;
     try {
       await navigator.clipboard.writeText(text);
+      markCopied(sh.id);
       showToast("已复制");
     } catch {
       window.prompt("复制公示链接：", text);
@@ -440,7 +464,15 @@ export function App() {
       <div className="backdrop" />
       {toast && <div className="toast">{toast}</div>}
 
-      {classes.length > 0 && <Nav tab={!canEdit && tab === "share" ? "timeline" : tab} pendingCount={pendingReimburseCount} canShare={canEdit} onChange={setTab} />}
+      {classes.length > 0 && (
+        <Nav
+          tab={!canEdit && tab === "share" ? "timeline" : tab}
+          pendingCount={pendingReimburseCount}
+          canShare={canEdit}
+          onQuickAdd={canEdit && activeTerm ? () => setEntryModal({ kind: "expense" }) : undefined}
+          onChange={setTab}
+        />
+      )}
 
       <main className="content">
         {error && (
@@ -464,7 +496,7 @@ export function App() {
         ) : (
           activeClass && (
             <div className="stack">
-              {/* 左上角：班级展示 + 编辑班级图标按钮 */}
+              {/* 顶部：班级切换与基本信息 */}
               <div className="ledger-bar">
                 <div className="row wrap" style={{ gap: 8 }}>
                   {classes.length > 1 ? (
@@ -483,57 +515,28 @@ export function App() {
                   ) : (
                     <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{activeClass.name}</h1>
                   )}
-                  {isOwner && (
-                    <button
-                      type="button"
-                      className="btn btn-icon"
-                      title="编辑班级"
-                      aria-label="编辑班级"
-                      onClick={() => setClassModal({ mode: "edit", cls: activeClass })}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M12 20h9" />
-                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                      </svg>
-                    </button>
-                  )}
                   {activeClass.studentCount > 0 && <span className="chip">{activeClass.studentCount} 人</span>}
                   <span className={`chip ${isOwner ? "chip-accent" : myRole === "admin" ? "chip-success" : ""}`}>
                     {ROLE_LABELS[myRole] || "班级成员"}
                   </span>
                 </div>
-                <button type="button" className="btn btn-sm" onClick={() => setClassModal({ mode: "create" })}>
-                  + 创建班级
-                </button>
               </div>
 
               {/* 扁平年级+学期切换栏 */}
-              <div className="row wrap" style={{ gap: 8 }}>
-                {activeClass.terms.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`btn btn-sm ${t.id === activeTermId ? "btn-primary" : ""}`}
-                    onClick={() => handleSelectTerm(t.id)}
-                  >
-                    {formatTermLabel(t)}
-                  </button>
-                ))}
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      setTermModal({
-                        classInfo: activeClass,
-                        carryFrom: activeClass.terms[0] ?? null,
-                      })
-                    }
-                  >
-                    + 新增学期
-                  </button>
-                )}
-              </div>
+              {activeClass.terms.length > 0 && (
+                <div className="row wrap" style={{ gap: 8 }}>
+                  {activeClass.terms.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`btn btn-sm ${t.id === activeTermId ? "btn-primary" : ""}`}
+                      onClick={() => handleSelectTerm(t.id)}
+                    >
+                      {formatTermLabel(t)}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* 新学年（9月1日后）/ 新学期（农历正月十五后）提醒 */}
               {newTermPrompt && (
@@ -663,12 +666,9 @@ export function App() {
                           <EntryCard
                             key={entry.id}
                             entry={entry}
-                            canEdit={canEdit}
                             getAttachmentUrl={attachmentUrl}
                             onView={() => setViewingEntry(entry)}
                             onPreviewImage={setLightboxSrc}
-                            onEdit={() => setEntryModal({ kind: entry.kind, editing: entry })}
-                            onDelete={() => handleDeleteEntry(entry)}
                           />
                         ))
                       )}
@@ -810,8 +810,12 @@ export function App() {
                               </span>
                             </div>
                             <div className="row" style={{ gap: 6 }}>
-                              <button type="button" className="btn btn-sm btn-primary" onClick={() => copyShareText(sh)}>
-                                复制链接
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${copiedKey === sh.id ? "btn-success" : "btn-primary"}`}
+                                onClick={() => copyShareText(sh)}
+                              >
+                                {copiedKey === sh.id ? "✓ 已复制" : "复制链接"}
                               </button>
                               <a className="btn btn-sm" href={shareUrl(sh.token)} target="_blank" rel="noreferrer">
                                 预览
@@ -830,8 +834,12 @@ export function App() {
                     <section className="card stack">
                       <h2 className="card-title" style={{ margin: 0 }}>导出与文本账单</h2>
                       <div className="row wrap">
-                        <button type="button" className="btn" onClick={handleCopyWechat}>
-                          复制微信群文本账单
+                        <button
+                          type="button"
+                          className={`btn ${copiedKey === "wechat" ? "btn-success" : ""}`}
+                          onClick={handleCopyWechat}
+                        >
+                          {copiedKey === "wechat" ? "✓ 已复制，去微信粘贴" : "复制微信群文本账单"}
                         </button>
                         <a className="btn" href={exportCsvUrl(activeTerm.id)}>
                           导出 CSV（Excel）
@@ -970,6 +978,20 @@ export function App() {
                   <section className="card stack">
                     <h2 className="card-title" style={{ margin: 0 }}>班级与学期管理</h2>
                     <div className="row wrap">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() =>
+                            setTermModal({
+                              classInfo: activeClass,
+                              carryFrom: activeClass.terms[0] ?? null,
+                            })
+                          }
+                        >
+                          + 新增学期
+                        </button>
+                      )}
                       {canEdit && activeTerm && (
                         <button
                           type="button"
@@ -979,6 +1001,22 @@ export function App() {
                           编辑当前学期
                         </button>
                       )}
+                      {isOwner && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setClassModal({ mode: "edit", cls: activeClass })}
+                        >
+                          编辑班级信息
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setClassModal({ mode: "create" })}
+                      >
+                        + 创建新班级
+                      </button>
                       {isOwner && activeTerm && activeClass.terms.length > 1 && (
                         <button type="button" className="btn btn-danger" onClick={handleDeleteTerm}>
                           删除当前学期
@@ -1046,6 +1084,11 @@ export function App() {
             setViewingEntry(null);
             setEntryModal({ kind: target.kind, editing: target });
           }}
+          onDelete={async () => {
+            const target = viewingEntry;
+            const deleted = await handleDeleteEntry(target);
+            if (deleted) setViewingEntry(null);
+          }}
           onClose={() => setViewingEntry(null)}
         />
       )}
@@ -1056,6 +1099,8 @@ export function App() {
           termId={activeTermId}
           initialKind={entryModal.kind}
           editing={entryModal.editing}
+          payerSuggestions={payerSuggestions}
+          onPreviewImage={setLightboxSrc}
           onClose={() => setEntryModal(null)}
           onCategoriesUpdated={async () => {
             await refreshAll(activeClassId, activeTermId);

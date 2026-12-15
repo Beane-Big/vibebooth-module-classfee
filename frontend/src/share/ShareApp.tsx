@@ -204,7 +204,6 @@ export function ShareApp() {
                         <EntryCard
                           key={entry.id}
                           entry={entry}
-                          canEdit={false}
                           showAttachments
                           getAttachmentUrl={(id) => publicAttachmentUrl(token, id)}
                           onView={() => setViewingEntry(entry)}
