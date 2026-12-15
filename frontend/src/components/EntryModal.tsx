@@ -42,6 +42,7 @@ function shouldStartDetailed(editing?: Entry | null): boolean {
   const only = editing.items[0];
   if (only.quantity !== 1) return true;
   if (only.title.trim() && only.title.trim() !== editing.title.trim()) return true;
+  if (only.note.trim()) return true;
   return false;
 }
 
@@ -324,7 +325,7 @@ export function EntryModal({
           amountCents: cents,
           payer: payerName,
           reimbursed: payerName !== "" ? simpleReimbursed : false,
-          note: "",
+          note: items[0]?.note.trim() ?? "",
         },
       ];
     } else {
