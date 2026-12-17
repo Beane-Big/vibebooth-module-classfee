@@ -422,7 +422,16 @@ export function App() {
 
   async function handleDeleteTerm() {
     if (!activeClass || !activeTerm) return;
-    if (!window.confirm(`确定删除「${formatClassTermName(activeClass.name, activeTerm.grade, activeTerm.semester)}」及其所有流水？此操作不可恢复。`)) return;
+    const termName = formatClassTermName(activeClass.name, activeTerm.grade, activeTerm.semester);
+    const { entryCount, balanceCents, pendingReimburseCents } = activeTerm.summary;
+    const lines = [`确定删除「${termName}」？`];
+    if (entryCount > 0) {
+      lines.push(`当前共有 ${entryCount} 笔账单记录，账单余额：¥${formatYuan(balanceCents)}`);
+      if (pendingReimburseCents > 0) {
+        lines.push(`另有待报销金额：¥${formatYuan(pendingReimburseCents)}`);
+      }
+    }
+    if (!window.confirm(lines.join("\n"))) return;
     try {
       await deleteTerm(activeTerm.id);
       await refreshAll(activeClass.id);
@@ -448,7 +457,20 @@ export function App() {
 
   async function handleDeleteClass() {
     if (!activeClass) return;
-    if (!window.confirm(`确定解散「${activeClass.name}」并删除所有学期的流水和凭证？此操作不可恢复。`)) return;
+    const totalEntries = activeClass.terms.reduce((acc, t) => acc + t.summary.entryCount, 0);
+    const totalPending = activeClass.terms.reduce((acc, t) => acc + t.summary.pendingReimburseCents, 0);
+    const latestTerm = activeClass.terms[0] ?? null;
+    const lines = [`确定解散「${activeClass.name}」？`];
+    if (totalEntries > 0) {
+      lines.push(`该班级共有 ${activeClass.terms.length} 个学期、${totalEntries} 笔账单记录`);
+      if (latestTerm) {
+        lines.push(`当前账单余额（${formatTermLabel(latestTerm)}）：¥${formatYuan(latestTerm.summary.balanceCents)}`);
+      }
+      if (totalPending > 0) {
+        lines.push(`另有待报销金额：¥${formatYuan(totalPending)}`);
+      }
+    }
+    if (!window.confirm(lines.join("\n"))) return;
     try {
       await deleteClass(activeClass.id);
       await refreshAll();

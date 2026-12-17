@@ -17,7 +17,7 @@
   - 后端只在 `backend/share.go` 里给精确路径挂免登录处理，访问由 192 位随机令牌、有效期、撤销状态和可选提取码（带试错限流与 HttpOnly HMAC Cookie）控制；不要用路径前缀判断跳过鉴权。
   - 前端分享页单独构建（`frontend/vite.share.config.ts`，入口 `frontend/s/index.html` 和 `src/share/`），页面、脚本和图标全部位于 `dist/s/` 下；分享页不引用管理页资源，不经过 `platform.ts`，401 仅表示未输提取码。
 - 所有金额在数据库与接口中统一以「分」（整数 `cents`）存储与计算，明细支持数量 × 单价自动计算，杜绝浮点误差。
-- 数据只存在卷 `data` 中：SQLite 数据库位于 `/data/classfee.db`，小票凭证图片位于 `/data/receipts/`，删除班级、记录或附件时同步清理磁盘文件。改表结构需兼容老数据。
+- 数据只存在卷 `data` 中：SQLite 数据库位于 `/data/classfee.db`，小票凭证图片位于 `/data/receipts/`。解散班级、删除学期/记录/附件统一采用假删除（标记 `deleted_at`），保留数据库记录及磁盘凭证以便后续找回。改表结构需兼容老数据。
 - 离开平台独立调试：`npm run standalone`（后端设置 `STANDALONE=1`，严禁写入 `compose.yaml`）。
 - Dockerfile 里的 `ARG GOPROXY`、`ARG NPM_REGISTRY` 和缓存挂载不要删，服务器构建靠它们换镜像源与复用依赖缓存。
 - 页面文案约定：保持界面简洁克制，不擅自添加多余说明文字或示例引导文案。

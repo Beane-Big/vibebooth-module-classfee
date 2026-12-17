@@ -201,3 +201,130 @@ func TestClassTermsAuditAndShareSwitching(t *testing.T) {
 		t.Fatalf("expected 3 audit logs for t1, got %d", len(logs1))
 	}
 }
+
+func TestSoftDeletePreservesData(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	cls, err := store.CreateClass(ctx, "u1", "家委妈妈", "二班", 40, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1, err := store.CreateTerm(ctx, CreateTermInput{
+		ClassID:   cls.ID,
+		ActorID:   "u1",
+		ActorName: "家委妈妈",
+		Grade:     "一年级",
+		Semester:  "上学期",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := store.CreateTerm(ctx, CreateTermInput{
+		ClassID:   cls.ID,
+		ActorID:   "u1",
+		ActorName: "家委妈妈",
+		Grade:     "一年级",
+		Semester:  "下学期",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e1, err := store.CreateEntry(ctx, t1.ID, "u1", "家委妈妈", UpsertEntryInput{
+		Kind:       "income",
+		Title:      "收班费",
+		Category:   "班费收取",
+		OccurredOn: "2026-09-01",
+		Items:      []UpsertEntryItemInput{{Title: "收班费", Quantity: 40, UnitPriceCents: 10000}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2, err := store.CreateEntry(ctx, t1.ID, "u1", "家委妈妈", UpsertEntryInput{
+		Kind:       "expense",
+		Title:      "买纸",
+		Category:   "班级物资",
+		OccurredOn: "2026-09-02",
+		Items:      []UpsertEntryItemInput{{Title: "打印纸", Quantity: 1, UnitPriceCents: 3500}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, err := store.SaveAttachment(ctx, e2.ID, "u1", "receipt.jpg", "image/jpeg", []byte{0xFF, 0xD8, 0xFF, 0xE0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh, err := store.CreateShare(ctx, cls.ID, "u1", "", 7, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 假删除附件：接口查不到，但库记录和磁盘文件保留
+	if err := store.DeleteAttachment(ctx, att.ID, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetAttachment(ctx, att.ID); err != errNotFound {
+		t.Fatalf("expected errNotFound for deleted attachment, got %v", err)
+	}
+	var attDeletedAt string
+	if err := store.db.QueryRow(`SELECT deleted_at FROM term_attachments WHERE id = ?`, att.ID).Scan(&attDeletedAt); err != nil || attDeletedAt == "" {
+		t.Fatalf("expected soft-deleted attachment row, err=%v deleted_at=%q", err, attDeletedAt)
+	}
+
+	// 2. 假删除流水：明细和汇总不再计入，但库记录和明细项保留
+	if err := store.DeleteEntry(ctx, e2.ID, "u1", "家委妈妈"); err != nil {
+		t.Fatal(err)
+	}
+	d1, err := store.GetTermDetail(ctx, t1.ID, RoleOwner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1.Summary.EntryCount != 1 || d1.Summary.BalanceCents != 400000 {
+		t.Fatalf("unexpected summary after entry soft delete: %+v", d1.Summary)
+	}
+	var entryDeletedAt string
+	if err := store.db.QueryRow(`SELECT deleted_at FROM term_entries WHERE id = ?`, e2.ID).Scan(&entryDeletedAt); err != nil || entryDeletedAt == "" {
+		t.Fatalf("expected soft-deleted entry row, err=%v deleted_at=%q", err, entryDeletedAt)
+	}
+	var itemCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM term_entry_items WHERE entry_id = ?`, e2.ID).Scan(&itemCount); err != nil || itemCount != 1 {
+		t.Fatalf("expected entry items preserved, count=%d err=%v", itemCount, err)
+	}
+
+	// 3. 假删除学期：学期列表隐藏，但库中仍保留学期与流水
+	if err := store.DeleteTerm(ctx, t1.ID, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetTerm(ctx, t1.ID); err != errNotFound {
+		t.Fatalf("expected errNotFound for deleted term, got %v", err)
+	}
+	terms, err := store.ListTermsWithSummary(ctx, cls.ID)
+	if err != nil || len(terms) != 1 || terms[0].ID != t2.ID {
+		t.Fatalf("expected only t2 remaining, got %+v err=%v", terms, err)
+	}
+	var e1Count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM term_entries WHERE id = ?`, e1.ID).Scan(&e1Count); err != nil || e1Count != 1 {
+		t.Fatalf("expected e1 preserved in DB after term soft delete, count=%d err=%v", e1Count, err)
+	}
+
+	// 4. 假删除（解散）班级：列表与公示链接失效，但班级、学期、账单均保留
+	if err := store.DeleteClass(ctx, cls.ID, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	classes, err := store.ListClasses(ctx, "u1")
+	if err != nil || len(classes) != 0 {
+		t.Fatalf("expected 0 classes after dissolve, got %d err=%v", len(classes), err)
+	}
+	if _, err := store.ShareByToken(ctx, sh.Token); err != errNotFound {
+		t.Fatalf("expected share invalid after class dissolve, got %v", err)
+	}
+	var clsDeletedAt string
+	if err := store.db.QueryRow(`SELECT deleted_at FROM classes WHERE id = ?`, cls.ID).Scan(&clsDeletedAt); err != nil || clsDeletedAt == "" {
+		t.Fatalf("expected soft-deleted class row, err=%v deleted_at=%q", err, clsDeletedAt)
+	}
+}

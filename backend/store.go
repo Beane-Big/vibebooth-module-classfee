@@ -259,7 +259,8 @@ CREATE TABLE IF NOT EXISTS classes (
 	expense_categories TEXT NOT NULL DEFAULT '',
 	income_categories TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_classes_owner ON classes(owner_id, updated_at DESC);
 
@@ -280,7 +281,8 @@ CREATE TABLE IF NOT EXISTS terms (
 	semester TEXT NOT NULL,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_terms_class ON terms(class_id, sort_order DESC, created_at DESC);
 
@@ -295,7 +297,8 @@ CREATE TABLE IF NOT EXISTS term_entries (
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	note TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_term_entries_term ON term_entries(term_id, occurred_on, sort_order, created_at);
 
@@ -324,7 +327,8 @@ CREATE TABLE IF NOT EXISTS term_attachments (
 	content_type TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	storage_name TEXT NOT NULL,
-	created_at TEXT NOT NULL
+	created_at TEXT NOT NULL,
+	deleted_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_term_attachments_entry ON term_attachments(entry_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_term_attachments_term ON term_attachments(term_id);
@@ -360,7 +364,38 @@ CREATE INDEX IF NOT EXISTS idx_term_audit_logs_term ON term_audit_logs(term_id, 
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
+	for _, tbl := range []string{"classes", "terms", "term_entries", "term_attachments"} {
+		if err := s.ensureColumn(tbl, "deleted_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
 	return s.migrateFromLegacyLedgers()
+}
+
+func (s *Store) ensureColumn(table, column, colDef string) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, colDef))
+	return err
 }
 
 // migrateFromLegacyLedgers 将 v0.1~v0.3 的 ledgers 表平滑迁移到新的 classes -> terms 结构。
@@ -486,10 +521,14 @@ func insertAuditLog(ctx context.Context, ex sqlExecer, termID, classID, actorID,
 
 func (s *Store) MemberRole(ctx context.Context, classID, userID string) (string, error) {
 	var role string
-	err := s.db.QueryRowContext(ctx, `SELECT role FROM class_members WHERE class_id = ? AND user_id = ?`, classID, userID).Scan(&role)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT m.role FROM class_members m
+		JOIN classes c ON c.id = m.class_id
+		WHERE m.class_id = ? AND m.user_id = ? AND c.deleted_at = ''
+	`, classID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		var exists int
-		if e2 := s.db.QueryRowContext(ctx, `SELECT 1 FROM classes WHERE id = ?`, classID).Scan(&exists); errors.Is(e2, sql.ErrNoRows) {
+		if e2 := s.db.QueryRowContext(ctx, `SELECT 1 FROM classes WHERE id = ? AND deleted_at = ''`, classID).Scan(&exists); errors.Is(e2, sql.ErrNoRows) {
 			return "", errNotFound
 		}
 		return "", errForbidden
@@ -502,7 +541,7 @@ func (s *Store) GetClass(ctx context.Context, classID string) (*ClassInfo, error
 	var expRaw, incRaw string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, owner_id, owner_name, name, student_count, note, expense_categories, income_categories, created_at, updated_at
-		FROM classes WHERE id = ?
+		FROM classes WHERE id = ? AND deleted_at = ''
 	`, classID).Scan(&c.ID, &c.OwnerID, &c.OwnerName, &c.Name, &c.StudentCount, &c.Note, &expRaw, &incRaw, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -521,7 +560,7 @@ func (s *Store) ListClasses(ctx context.Context, userID string) ([]ClassWithTerm
 		       c.expense_categories, c.income_categories, c.created_at, c.updated_at, m.role
 		FROM classes c
 		JOIN class_members m ON m.class_id = c.id
-		WHERE m.user_id = ?
+		WHERE m.user_id = ? AND c.deleted_at = ''
 		ORDER BY c.updated_at DESC, c.created_at DESC
 	`, userID)
 	if err != nil {
@@ -561,7 +600,7 @@ func (s *Store) ListClasses(ctx context.Context, userID string) ([]ClassWithTerm
 func (s *Store) ListTermsWithSummary(ctx context.Context, classID string) ([]TermWithSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, class_id, grade, semester, sort_order, created_at, updated_at
-		FROM terms WHERE class_id = ?
+		FROM terms WHERE class_id = ? AND deleted_at = ''
 		ORDER BY sort_order DESC, created_at DESC
 	`, classID)
 	if err != nil {
@@ -591,14 +630,14 @@ func (s *Store) ListTermsWithSummary(ctx context.Context, classID string) ([]Ter
 
 func (s *Store) termSummary(ctx context.Context, termID string) (LedgerSummary, error) {
 	var sum LedgerSummary
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM term_entries WHERE term_id = ?`, termID).Scan(&sum.EntryCount); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM term_entries WHERE term_id = ? AND deleted_at = ''`, termID).Scan(&sum.EntryCount); err != nil {
 		return sum, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT e.kind, i.amount_cents, i.payer, i.reimbursed
 		FROM term_entry_items i
 		JOIN term_entries e ON e.id = i.entry_id
-		WHERE e.term_id = ?
+		WHERE e.term_id = ? AND e.deleted_at = ''
 	`, termID)
 	if err != nil {
 		return sum, err
@@ -723,17 +762,9 @@ func (s *Store) DeleteClass(ctx context.Context, classID, userID string) error {
 	if role != RoleOwner {
 		return errForbidden
 	}
-	files, err := s.listStorageNamesByClass(ctx, classID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM classes WHERE id = ?`, classID); err != nil {
-		return err
-	}
-	for _, f := range files {
-		_ = os.Remove(filepath.Join(s.receiptDir, f))
-	}
-	return nil
+	now := nowISO()
+	_, err = s.db.ExecContext(ctx, `UPDATE classes SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at = ''`, now, now, classID)
+	return err
 }
 
 // --- Terms ---
@@ -752,8 +783,10 @@ type CreateTermInput struct {
 func (s *Store) GetTerm(ctx context.Context, termID string) (*Term, error) {
 	var t Term
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, class_id, grade, semester, sort_order, created_at, updated_at
-		FROM terms WHERE id = ?
+		SELECT t.id, t.class_id, t.grade, t.semester, t.sort_order, t.created_at, t.updated_at
+		FROM terms t
+		JOIN classes c ON c.id = t.class_id
+		WHERE t.id = ? AND t.deleted_at = '' AND c.deleted_at = ''
 	`, termID).Scan(&t.ID, &t.ClassID, &t.Grade, &t.Semester, &t.SortOrder, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -811,7 +844,7 @@ func (s *Store) CreateTerm(ctx context.Context, in CreateTermInput) (*Term, erro
 	defer tx.Rollback()
 
 	var maxOrder int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM terms WHERE class_id = ?`, in.ClassID).Scan(&maxOrder)
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM terms WHERE class_id = ? AND deleted_at = ''`, in.ClassID).Scan(&maxOrder)
 
 	t := &Term{
 		ID:        uuid.NewString(),
@@ -882,7 +915,7 @@ func (s *Store) UpdateTerm(ctx context.Context, termID, userID, grade, semester 
 		return nil, errors.New("请填写年级和学期")
 	}
 	t.UpdatedAt = nowISO()
-	_, err = s.db.ExecContext(ctx, `UPDATE terms SET grade = ?, semester = ?, updated_at = ? WHERE id = ?`, t.Grade, t.Semester, t.UpdatedAt, t.ID)
+	_, err = s.db.ExecContext(ctx, `UPDATE terms SET grade = ?, semester = ?, updated_at = ? WHERE id = ? AND deleted_at = ''`, t.Grade, t.Semester, t.UpdatedAt, t.ID)
 	return t, err
 }
 
@@ -898,17 +931,17 @@ func (s *Store) DeleteTerm(ctx context.Context, termID, userID string) error {
 	if role != RoleOwner {
 		return errForbidden
 	}
-	files, err := s.listStorageNamesByTerm(ctx, termID)
+	now := nowISO()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM terms WHERE id = ?`, termID); err != nil {
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE terms SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at = ''`, now, now, termID); err != nil {
 		return err
 	}
-	for _, f := range files {
-		_ = os.Remove(filepath.Join(s.receiptDir, f))
-	}
-	return nil
+	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, t.ClassID)
+	return tx.Commit()
 }
 
 // --- Class Members ---
@@ -1066,7 +1099,7 @@ func (s *Store) GetTermDetail(ctx context.Context, termID, viewerRole string, in
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at
-		FROM term_entries WHERE term_id = ?
+		FROM term_entries WHERE term_id = ? AND deleted_at = ''
 		ORDER BY occurred_on ASC, sort_order ASC, created_at ASC
 	`, termID)
 	if err != nil {
@@ -1094,7 +1127,7 @@ func (s *Store) GetTermDetail(ctx context.Context, termID, viewerRole string, in
 		SELECT i.id, i.entry_id, i.title, i.quantity, i.unit_price_cents, i.formula, i.amount_cents, i.payer, i.reimbursed, i.reimbursed_at, i.note, i.sort_order
 		FROM term_entry_items i
 		JOIN term_entries e ON e.id = i.entry_id
-		WHERE e.term_id = ?
+		WHERE e.term_id = ? AND e.deleted_at = ''
 		ORDER BY i.sort_order ASC, i.rowid ASC
 	`, termID)
 	if err != nil {
@@ -1127,7 +1160,7 @@ func (s *Store) GetTermDetail(ctx context.Context, termID, viewerRole string, in
 	if includeAttachments {
 		attRows, err := s.db.QueryContext(ctx, `
 			SELECT id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at
-			FROM term_attachments WHERE term_id = ?
+			FROM term_attachments WHERE term_id = ? AND deleted_at = ''
 			ORDER BY created_at ASC
 		`, termID)
 		if err != nil {
@@ -1367,7 +1400,7 @@ func (s *Store) CreateEntry(ctx context.Context, termID, actorID, actorName stri
 	defer tx.Rollback()
 
 	var maxOrder int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM term_entries WHERE term_id = ? AND occurred_on = ?`, termID, in.OccurredOn).Scan(&maxOrder)
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM term_entries WHERE term_id = ? AND occurred_on = ? AND deleted_at = ''`, termID, in.OccurredOn).Scan(&maxOrder)
 
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO term_entries (id, term_id, class_id, kind, title, category, occurred_on, sort_order, note, created_at, updated_at)
@@ -1441,7 +1474,13 @@ func (s *Store) CreateEntry(ctx context.Context, termID, actorID, actorName stri
 }
 
 func (s *Store) entrySnapshot(ctx context.Context, entryID string) (termID, classID, kind, title, occurredOn string, totalCents int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT term_id, class_id, kind, title, occurred_on FROM term_entries WHERE id = ?`, entryID).
+	err = s.db.QueryRowContext(ctx, `
+		SELECT e.term_id, e.class_id, e.kind, e.title, e.occurred_on
+		FROM term_entries e
+		JOIN terms t ON t.id = e.term_id
+		JOIN classes c ON c.id = e.class_id
+		WHERE e.id = ? AND e.deleted_at = '' AND t.deleted_at = '' AND c.deleted_at = ''
+	`, entryID).
 		Scan(&termID, &classID, &kind, &title, &occurredOn)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", "", "", 0, errNotFound
@@ -1478,7 +1517,7 @@ func (s *Store) UpdateEntry(ctx context.Context, entryID, actorID, actorName str
 
 	_, err = tx.ExecContext(ctx, `
 		UPDATE term_entries SET kind = ?, title = ?, category = ?, occurred_on = ?, note = ?, updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND deleted_at = ''
 	`, in.Kind, in.Title, strings.TrimSpace(in.Category), in.OccurredOn, strings.TrimSpace(in.Note), now, entryID)
 	if err != nil {
 		return nil, err
@@ -1564,10 +1603,6 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName str
 	if !canEditRole(role) {
 		return errForbidden
 	}
-	files, err := s.listStorageNamesByEntry(ctx, entryID)
-	if err != nil {
-		return err
-	}
 	now := nowISO()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1575,7 +1610,7 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName str
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM term_entries WHERE id = ?`, entryID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE term_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at = ''`, now, now, entryID); err != nil {
 		return err
 	}
 	summary := fmt.Sprintf("删除%s「%s」（%s）%s¥%s", kindCN(oldKind), oldTitle, oldDate, kindSign(oldKind), formatYuan(oldTotal))
@@ -1584,13 +1619,7 @@ func (s *Store) DeleteEntry(ctx context.Context, entryID, actorID, actorName str
 	}
 	_, _ = tx.ExecContext(ctx, `UPDATE terms SET updated_at = ? WHERE id = ?`, now, termID)
 	_, _ = tx.ExecContext(ctx, `UPDATE classes SET updated_at = ? WHERE id = ?`, now, classID)
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	for _, f := range files {
-		_ = os.Remove(filepath.Join(s.receiptDir, f))
-	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) SetItemReimbursed(ctx context.Context, itemID, actorID, actorName string, reimbursed bool) error {
@@ -1600,7 +1629,8 @@ func (s *Store) SetItemReimbursed(ctx context.Context, itemID, actorID, actorNam
 		SELECT e.term_id, e.class_id, e.id, e.title, i.title, i.payer, i.amount_cents
 		FROM term_entry_items i
 		JOIN term_entries e ON e.id = i.entry_id
-		WHERE i.id = ?
+		JOIN terms t ON t.id = e.term_id
+		WHERE i.id = ? AND e.deleted_at = '' AND t.deleted_at = ''
 	`, itemID).Scan(&termID, &classID, &entryID, &entryTitle, &itemTitle, &payer, &amountCents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
@@ -1657,7 +1687,7 @@ func (s *Store) ReimbursePayer(ctx context.Context, termID, actorID, actorName, 
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE term_entry_items
 		SET reimbursed = ?, reimbursed_at = ?
-		WHERE payer = ? AND entry_id IN (SELECT id FROM term_entries WHERE term_id = ? AND kind = 'expense')
+		WHERE payer = ? AND entry_id IN (SELECT id FROM term_entries WHERE term_id = ? AND kind = 'expense' AND deleted_at = '')
 	`, reim, reimAt, payer, termID)
 	if err != nil {
 		return 0, err
@@ -1714,8 +1744,12 @@ func (s *Store) SaveAttachment(ctx context.Context, entryID, userID, filename, c
 func (s *Store) GetAttachment(ctx context.Context, id string) (*Attachment, error) {
 	var a Attachment
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, entry_id, term_id, class_id, filename, content_type, size_bytes, storage_name, created_at
-		FROM term_attachments WHERE id = ?
+		SELECT a.id, a.entry_id, a.term_id, a.class_id, a.filename, a.content_type, a.size_bytes, a.storage_name, a.created_at
+		FROM term_attachments a
+		JOIN term_entries e ON e.id = a.entry_id
+		JOIN terms t ON t.id = a.term_id
+		JOIN classes c ON c.id = a.class_id
+		WHERE a.id = ? AND a.deleted_at = '' AND e.deleted_at = '' AND t.deleted_at = '' AND c.deleted_at = ''
 	`, id).Scan(&a.ID, &a.EntryID, &a.TermID, &a.ClassID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.StorageName, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -1738,66 +1772,12 @@ func (s *Store) DeleteAttachment(ctx context.Context, id, userID string) error {
 	if !canEditRole(role) {
 		return errForbidden
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM term_attachments WHERE id = ?`, id); err != nil {
-		return err
-	}
-	_ = os.Remove(filepath.Join(s.receiptDir, a.StorageName))
-	return nil
+	_, err = s.db.ExecContext(ctx, `UPDATE term_attachments SET deleted_at = ? WHERE id = ? AND deleted_at = ''`, nowISO(), id)
+	return err
 }
 
 func (s *Store) AttachmentPath(storageName string) string {
 	return filepath.Join(s.receiptDir, storageName)
-}
-
-func (s *Store) listStorageNamesByClass(ctx context.Context, classID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE class_id = ?`, classID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) listStorageNamesByTerm(ctx context.Context, termID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE term_id = ?`, termID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) listStorageNamesByEntry(ctx context.Context, entryID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT storage_name FROM term_attachments WHERE entry_id = ?`, entryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
 }
 
 func extForContentType(ct string) string {
@@ -1917,8 +1897,10 @@ func (s *Store) ShareByToken(ctx context.Context, token string) (*ShareLink, err
 	var sh ShareLink
 	var rev, showAtt int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, class_id, token, code, expires_at, revoked, show_attachments, view_count, created_at
-		FROM class_shares WHERE token = ?
+		SELECT s.id, s.class_id, s.token, s.code, s.expires_at, s.revoked, s.show_attachments, s.view_count, s.created_at
+		FROM class_shares s
+		JOIN classes c ON c.id = s.class_id
+		WHERE s.token = ? AND c.deleted_at = ''
 	`, token).Scan(&sh.ID, &sh.ClassID, &sh.Token, &sh.Code, &sh.ExpiresAt, &rev, &showAtt, &sh.ViewCount, &sh.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
